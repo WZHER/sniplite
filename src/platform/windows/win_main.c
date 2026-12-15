@@ -763,6 +763,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR cmdline, int show) 
     plat.layer_commit = win_layer_commit;
     plat.text_measure = win_text_measure;
     plat.text_rasterize = win_text_rasterize;
+    plat.text_rasterize_bgra = win_text_rasterize_bgra;
     plat.ime_set_caret = win_ime_set_caret;
     plat.list_fonts = win_list_fonts;
     plat.clipboard_write_image = win_clipboard_write_image;

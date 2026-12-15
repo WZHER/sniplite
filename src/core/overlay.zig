@@ -156,6 +156,7 @@ pub const OverlaySession = struct {
     damage: ?Damage = null,
     size_index: u8 = 1,
     color_index: u8 = 0,
+    custom_color: u32 = annotation.DEFAULT_PALETTE[0],
     fill_style: annotation.FillStyle = .outline,
     line_style: annotation.LineStyle = .solid,
     marker_alpha: u8 = 230,
@@ -335,8 +336,9 @@ pub const OverlaySession = struct {
                     .can_back = movable and idx > 0,
                     .size_index = a.size_index,
                     .picked_color = a.color_rgb,
+                    .custom_color = self.custom_color,
                     // A custom swatch may have changed since this layer was drawn.
-                    .color_index = if (self.cfg.palette[self.color_index] == a.color_rgb) self.color_index else types.PALETTE_SIZE,
+                    .color_index = if (self.color_index < types.PALETTE_SIZE and self.cfg.palette[self.color_index] == a.color_rgb) self.color_index else if (a.color_rgb == self.custom_color) types.PALETTE_SIZE else self.color_index,
                     .fill_style = a.fill_style,
                     .line_style = a.line_style,
                     .uniform_arrow = a.uniform_arrow,
@@ -360,6 +362,7 @@ pub const OverlaySession = struct {
             .zoom = self.lens_zoom_milli,
             .size_index = self.size_index,
             .color_index = self.color_index,
+            .custom_color = self.custom_color,
             .fill_style = self.fill_style,
             .line_style = self.line_style,
             .uniform_arrow = self.cfg.uniform_arrow,
@@ -2335,8 +2338,13 @@ pub const OverlaySession = struct {
         }
     }
 
+    // The active color: a palette slot, or the custom color chosen via the dialog.
+    fn current_color(self: *const OverlaySession) u32 {
+        return if (self.color_index >= types.PALETTE_SIZE) self.custom_color else self.cfg.palette[self.color_index];
+    }
+
     fn match_swatch(self: *OverlaySession, color: u32) void {
-        if (self.cfg.palette[self.color_index] == color) return;
+        if (self.color_index < types.PALETTE_SIZE and self.cfg.palette[self.color_index] == color) return;
         for (self.cfg.palette, 0..) |rgb, i| {
             if (rgb == color) {
                 self.color_index = @intCast(i);
@@ -2420,10 +2428,18 @@ pub const OverlaySession = struct {
                 }
                 return;
             },
-            .color_sampler => {
-                self.sampling_color = !self.sampling_color;
-                self.dirty_magnifier = true;
-                return;
+            .custom_color => {
+                const initial = if (self.picked_anno) |idx| self.annotations.items.items[idx].color_rgb else self.custom_color;
+                const color = self.choose_ink(initial) orelse return;
+                self.custom_color = color;
+                self.color_index = types.PALETTE_SIZE;
+                if (self.picked_anno) |idx| {
+                    if (self.annotations.items.items[idx].color_rgb == color) return;
+                    const a = self.edit_layer(idx) orelse return;
+                    a.color_rgb = color;
+                    self.dirty_canvas = true;
+                }
+                self.dirty_layers = true;
             },
             .text_bold, .text_italic, .text_shadow, .text_outline => {
                 const flag: u8 = switch (act) {
@@ -2441,7 +2457,7 @@ pub const OverlaySession = struct {
                 if (act == .bordered) {
                     const initial = if (picked) |a|
                         (if (bordered) a.stroke_color_rgb else a.color_rgb)
-                    else if (bordered) self.stroke_color else self.cfg.palette[self.color_index];
+                    else if (bordered) self.stroke_color else self.current_color();
                     self.stroke_color = if (self.platform.choose_color == null) initial else self.choose_ink(initial) orelse return;
                 }
                 self.fill_style = switch (act) {
@@ -2480,6 +2496,7 @@ pub const OverlaySession = struct {
 
     // Sample pixel color from frozen screenshot directly into active palette slot.
     fn sample_color_into_swatch(self: *OverlaySession) void {
+        if (self.color_index >= types.PALETTE_SIZE) return;
         self.sampling_color = false;
         const disp = self.ensure_cpu_pixels() orelse return;
         const cx = @max(0, @min(self.cursor.x, disp.pixel_width - 1));
@@ -2535,7 +2552,7 @@ pub const OverlaySession = struct {
 
         var anno = annotation.Annotation{
             .tool = self.active_tool,
-            .color_rgb = self.cfg.palette[self.color_index],
+            .color_rgb = self.current_color(),
             .stroke_color_rgb = if (self.active_tool == .text) self.cfg.text_outline_color else self.stroke_color,
             .custom_size = self.custom_sizes[@backingInt(self.active_tool)],
             .size_index = self.size_index,
@@ -3246,7 +3263,13 @@ pub const OverlaySession = struct {
 
             const show_tb = (self.phase == .editing or self.phase == .drawing_anno or self.phase == .moving_anno or self.phase == .grabbing_endpoint);
             const show_props = show_tb and (self.active_tool != .none or self.picked_anno != null);
+            const previous_bar = self.tb_layout.bar_rect;
             if (show_tb) self.tb_layout = toolbar.ToolbarLayout.compute(sel, self.control_bounds(), s, show_props, pstate, self.bar_position);
+            // The bar may flip above the selection when the region sits near the
+            // bottom edge. Always repaint it at its new position so the layer
+            // never shows stale content from the previous placement.
+            if (show_tb and !previous_bar.is_empty() and !self.tb_layout.bar_rect.is_empty() and !previous_bar.equals(self.tb_layout.bar_rect))
+                self.dirty_toolbar = true;
             if (self.phase == .choosing or self.phase == .dragging_select) self.tb_layout = .{};
 
             set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .toolbar), self.tb_layout.bar_rect, 255, show_tb);

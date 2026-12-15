@@ -95,7 +95,7 @@ pub const PropActionId = enum(u8) {
     text_outline,
     bring_front,
     send_back,
-    color_sampler,
+    custom_color,
     caption_frame,
     select_font,
     caption_tail,
@@ -189,7 +189,7 @@ pub const Hover = struct {
                 },
                 .bring_front => l.tr(.bring_to_front),
                 .send_back => l.tr(.send_to_back),
-                .color_sampler => if (state.disabled(id)) l.tr(.select_swatch_first) else l.tr(.pick_for_selected_swatch_esc),
+                .custom_color => l.tr(.color_picker),
             },
             .color => |i| std.fmt.bufPrint(buf, "#{s}  {s}", .{ pixel.hex_rgb(cfg.palette[i]), l.tr(.right_click_to_edit) }) catch "",
             .variant => |i| blk: {
@@ -239,6 +239,7 @@ pub const PropBarState = struct {
     zoom_limit: i32 = 6000,
     color_index: u8 = 0,
     picked_color: u32 = 0,
+    custom_color: u32 = 0,
     fill_style: annotation.FillStyle = .outline,
     line_style: annotation.LineStyle = .solid,
     uniform_arrow: bool = false,
@@ -304,7 +305,6 @@ pub const PropBarState = struct {
             .bring_front => !self.can_front,
             .send_back => !self.can_back,
             .caption_tail => !self.caption_frame,
-            .color_sampler => self.color_index >= types.PALETTE_SIZE,
             else => false,
         };
     }
@@ -584,8 +584,7 @@ pub const ToolbarLayout = struct {
                 row.separate();
             }
         }
-        for (&self.color_rects) |*r| r.* = row.take(1);
-        row.action(.color_sampler, 1);
+        row.action(.custom_color, 1);
         return row.x - x + self.pad;
     }
 
@@ -1057,7 +1056,7 @@ pub fn render_propbar(pixels: []u32, b: *const ToolbarLayout, state: PropBarStat
     const inset = px(2, scale);
     const button = ui_style.Button{ .inset = inset };
     for (b.sep_rects[0..b.sep_count]) |r| draw.fill_rect(&s, r, pal.sep);
-    const color = if (state.has_picked) state.picked_color else palette[state.color_index];
+    const color = if (state.has_picked) state.picked_color else if (state.color_index >= types.PALETTE_SIZE) state.custom_color else palette[state.color_index];
     const ink = if (state.tool == .mosaic or color == pal.preview_fallback_rgb) pal.ink else color;
     const radii = [_]f32{ 2.2, 3.6, 5.4 };
     for (b.size_rects, 0..) |r, i| {
@@ -1098,17 +1097,22 @@ pub fn render_propbar(pixels: []u32, b: *const ToolbarLayout, state: PropBarStat
             .caption_frame => state.caption_frame,
             .caption_tail => state.caption_frame and state.caption_tail,
             .random_mosaic => state.random_mosaic,
-            .color_sampler => state.sampling_color,
+            .custom_color => state.color_index >= types.PALETTE_SIZE,
             else => false,
         };
         const disabled = state.disabled(id);
         // A disabled property can still show its selected background.
         _ = button.paint(&s, r, pal.button_bg(.{ .hovered = !disabled and r.equals(hover), .selected = selected }));
         const fg = pal.button_ink(disabled, selected);
+        if (id == .custom_color) {
+            const swatch = r.inflate(-px(7, scale));
+            draw.fill_rect(&s, swatch, state.custom_color);
+            draw.draw_frame(&s, swatch, 1, pal.swatch_edge, 255);
+            return;
+        }
         const glyph: ?icons.IconKind = switch (id) {
             .bring_front => .front,
             .send_back => .back,
-            .color_sampler => .sampler,
             .random_mosaic => .random_mosaic,
             else => null,
         };

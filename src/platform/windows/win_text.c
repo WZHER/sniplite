@@ -118,10 +118,12 @@ void win_list_fonts(void (*add)(void *, const char *), void *user) {
     ReleaseDC(NULL, dc);
 }
 
-/* Small CJK faces can contain monochrome bitmap strikes. Measure and
- * sample the same outline, keeping GDI hinting out of individual pixels. */
+/* Rasterize at the requested pixel size so GDI grid-fits stems. Supersampling
+ * small text by 3x and averaging it back down removed the hinting and left the
+ * preferences looking soft next to the native ClearType controls of 1.x. */
 static int samples(const snip_font_t *font) {
-    return font->pixel_size <= 28 ? 3 : 1;
+    (void)font;
+    return 1;
 }
 
 static HFONT create_win_font(const snip_font_t *font, const wchar_t *face) {

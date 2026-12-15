@@ -85,6 +85,8 @@ const Key = enum(u8) {
     tool_text_outline,
     tool_text_outline_color,
     last_tool,
+    last_size,
+    last_custom_size,
 };
 const flags = [_]struct { Key, Text }{
     .{ .tray, "show_tray_icon" },                   .{ .autostart, "autostart" },                      .{ .auto_update, "auto_update" },
@@ -313,6 +315,14 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
             const n = decimal(value) orelse return;
             if (n <= @backingInt(annotation.ToolKind.star)) cfg.last_tool = @intCast(n);
         },
+        .last_size => {
+            const n = decimal(value) orelse return;
+            if (n <= 12) cfg.last_size = @intCast(n);
+        },
+        .last_custom_size => {
+            const n = decimal(value) orelse return;
+            if (n <= 200) cfg.last_custom_size = @intCast(n);
+        },
         else => unreachable,
     }
 }
@@ -370,6 +380,8 @@ fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
         .tool_arrow_head => if (cfg.arrow_uniform()) "uniform" else "tapered",
         .tool_text_bold, .tool_text_italic, .tool_text_shadow, .tool_text_outline => if (cfg.text_style & style_bit(key) != 0) "on" else "off",
         .last_tool => std.fmt.bufPrint(buf, "{d}", .{cfg.last_tool}) catch unreachable,
+        .last_size => std.fmt.bufPrint(buf, "{d}", .{cfg.last_size}) catch unreachable,
+        .last_custom_size => std.fmt.bufPrint(buf, "{d}", .{cfg.last_custom_size}) catch unreachable,
         else => unreachable,
     };
 }

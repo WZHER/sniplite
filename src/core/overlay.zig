@@ -452,6 +452,12 @@ pub const OverlaySession = struct {
             @fromBackingInt(@intCast(self.cfg.last_tool))
         else
             .none;
+        // Keep the thickness the user picked last time as well.
+        if (self.cfg.remember_tools) {
+            self.size_index = if (self.cfg.last_size <= 12) self.cfg.last_size else 1;
+            if (self.cfg.last_custom_size > 0)
+                self.custom_sizes[@intCast(self.cfg.last_tool)] = self.cfg.last_custom_size;
+        }
         self.picked_anno = null;
         self.typing_text = false;
         self.key_focus = false;
@@ -2198,6 +2204,7 @@ pub const OverlaySession = struct {
 
     fn set_size(self: *OverlaySession, tool: ToolKind, size: i32) void {
         if (tool == .lens) self.lens_zoom_milli = size else self.custom_sizes[@backingInt(tool)] = size;
+        if (self.cfg.remember_tools and tool != .lens) self.cfg.last_custom_size = size;
         if (self.picked_anno) |i| {
             const a = &self.annotations.items.items[i];
             if (a.tool == .lens) a.lens_zoom_milli = size else a.custom_size = size;
@@ -2328,6 +2335,7 @@ pub const OverlaySession = struct {
         const state = self.current_prop_state();
         self.custom_sizes[@backingInt(state.tool)] = 0;
         self.size_index = sz;
+        if (self.cfg.remember_tools) self.cfg.last_size = sz;
         self.dirty_toolbar = true;
         if (self.picked_anno) |idx| {
             if (state.size_index == sz and state.custom_size == 0) return;

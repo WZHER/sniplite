@@ -302,6 +302,8 @@ pub const Config = struct {
     detect_mode: DetectMode = .controls,
     remember_tools: bool = true,
     last_tool: u8 = 0, // ToolKind picked in the last capture.
+    last_size: u8 = 1, // Thickness preset picked in the last capture.
+    last_custom_size: i32 = 0, // Custom thickness (px) from the slider.
     shape_tool: u8 = 1,
     brush_tool: u8 = 5,
     stroke_choice: u8 = 0,
@@ -450,6 +452,8 @@ pub const Config = struct {
                 self.detect_mode = def.detect_mode;
                 self.remember_tools = def.remember_tools;
                 self.last_tool = def.last_tool;
+                self.last_size = def.last_size;
+                self.last_custom_size = def.last_custom_size;
                 self.shape_tool = def.shape_tool;
                 self.brush_tool = def.brush_tool;
                 self.stroke_choice = def.stroke_choice;
@@ -542,6 +546,8 @@ pub const Config = struct {
         brush_tool: u8,
         stroke_choice: u8,
         last_tool: u8,
+        last_size: u8,
+        last_custom_size: i32,
         text_style: u8,
         text_outline_color: u32,
     };
@@ -565,7 +571,8 @@ pub const Config = struct {
             self.text_outline_color != saved.text_outline_color or !std.mem.eql(u32, &self.palette, &saved.palette) or
             (self.remember_tools and (self.shape_tool != saved.shape_tool or
                 self.brush_tool != saved.brush_tool or self.stroke_choice != saved.stroke_choice or
-                self.last_tool != saved.last_tool or self.text_style != saved.text_style));
+                self.last_tool != saved.last_tool or self.last_size != saved.last_size or
+                self.last_custom_size != saved.last_custom_size or self.text_style != saved.text_style));
     }
 
     pub fn parse_ini(self: *Config, text: []const u8) void {

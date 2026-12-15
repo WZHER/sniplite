@@ -1364,14 +1364,15 @@ pub const LongBar = extern struct {
     partial: bool = false,
 
     const Control = enum(i32) { copy = 1, save, pin, ocr, text, edit, cancel, auto };
+    // Keep the confirm button at the right edge, matching the selection bar.
     const controls = [_]struct { Control, icons.IconKind, @import("i18n.zig").StringId }{
-        .{ .copy, .ok, .copy },
         .{ .save, .save, .save },
         .{ .pin, .pin, .page_pin },
         .{ .edit, .pen, .edit_image },
         .{ .ocr, .ocr, .recognize_text },
         .{ .text, .ocr_copy, .copy_text },
         .{ .cancel, .close, .ui_cancel },
+        .{ .copy, .ok, .copy },
     };
 
     fn caption(b: *const LongBar, width: i32, height: i32, lang: u32, buf: []u8) []const u8 {

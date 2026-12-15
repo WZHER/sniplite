@@ -300,8 +300,8 @@ pub const Config = struct {
     app_title_mode: i32 = 0,
     exit_ask: ExitAskMode = .esc_only,
     detect_mode: DetectMode = .controls,
-    rotate_selection: bool = true,
     remember_tools: bool = true,
+    last_tool: u8 = 0, // ToolKind picked in the last capture.
     shape_tool: u8 = 1,
     brush_tool: u8 = 5,
     stroke_choice: u8 = 0,
@@ -448,8 +448,8 @@ pub const Config = struct {
                 self.app_title_mode = def.app_title_mode;
                 self.exit_ask = def.exit_ask;
                 self.detect_mode = def.detect_mode;
-                self.rotate_selection = def.rotate_selection;
                 self.remember_tools = def.remember_tools;
+                self.last_tool = def.last_tool;
                 self.shape_tool = def.shape_tool;
                 self.brush_tool = def.brush_tool;
                 self.stroke_choice = def.stroke_choice;
@@ -541,6 +541,7 @@ pub const Config = struct {
         shape_tool: u8,
         brush_tool: u8,
         stroke_choice: u8,
+        last_tool: u8,
         text_style: u8,
         text_outline_color: u32,
     };
@@ -563,7 +564,8 @@ pub const Config = struct {
         return self.picker_hex_default != saved.picker_hex_default or self.arrow_uniform() != saved.uniform_arrow or
             self.text_outline_color != saved.text_outline_color or !std.mem.eql(u32, &self.palette, &saved.palette) or
             (self.remember_tools and (self.shape_tool != saved.shape_tool or
-                self.brush_tool != saved.brush_tool or self.stroke_choice != saved.stroke_choice or self.text_style != saved.text_style));
+                self.brush_tool != saved.brush_tool or self.stroke_choice != saved.stroke_choice or
+                self.last_tool != saved.last_tool or self.text_style != saved.text_style));
     }
 
     pub fn parse_ini(self: *Config, text: []const u8) void {

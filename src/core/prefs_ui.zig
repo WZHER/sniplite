@@ -80,7 +80,6 @@ const WidgetId = enum(u16) {
     app_name = 202,
     exit_ask = 203,
     detect_mode = 204,
-    rotate_sel = 205,
     remember_tools = 206,
     uniform_arrow = 207,
     engine_primary = 208,
@@ -368,7 +367,6 @@ pub const PrefsUi = struct {
                 self.add_heading(x0, &y, pane_w, scale, locale.tr(.capture_behavior));
                 self.add_combo(x0, &y, split, field_w, row_h, gap, .exit_ask, locale.tr(.exit_confirmation), self.options(locale, &.{ .never, .ask_on_esc, .ask_on_right_click, .ask_on_both }), @intCast(@backingInt(cfg.exit_ask)));
                 self.add_combo(x0, &y, split, field_w, row_h, gap, .detect_mode, locale.tr(.auto_detection), self.options(locale, &.{ .windows_controls, .whole_windows, .smart_ui_elements }), @intCast(@backingInt(cfg.detect_mode)));
-                self.add_check(x0, &y, pane_w, row_h, gap, .rotate_sel, locale.tr(.allow_rotating_capture_selection), cfg.rotate_selection);
                 self.add_check(x0, &y, pane_w, row_h, gap, .remember_tools, locale.tr(.remember_last_annotation_tool_styles), cfg.remember_tools);
 
                 if (!self.include_permissions_page) {
@@ -1080,7 +1078,6 @@ pub const PrefsUi = struct {
             .open_capture => cfg.open_capture_on_launch = !cfg.open_capture_on_launch,
             .also_save => cfg.also_save_on_copy = !cfg.also_save_on_copy,
             .app_name => cfg.app_name_prefix = !cfg.app_name_prefix,
-            .rotate_sel => cfg.rotate_selection = !cfg.rotate_selection,
             .remember_tools => cfg.remember_tools = !cfg.remember_tools,
             .uniform_arrow => cfg.uniform_arrow = !cfg.uniform_arrow,
             .engine_primary => cfg.capture_gdi = false,

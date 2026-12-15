@@ -33,7 +33,6 @@ const Phase = enum {
     dragging_select,
     editing,
     moving_select,
-    rotating,
     resizing_select,
     drawing_anno,
     moving_anno,
@@ -130,7 +129,6 @@ pub const OverlaySession = struct {
     bar_position: ?Point = null,
     bar_grab: ?struct { offset: Point, before: ?Point, moved: bool = false } = null,
     rotation: Rotation = .{},
-    rotation_before_drag: Rotation = .{},
     resize_fraction: [2]f32 = .{ 0, 0 },
 
     cursor: Point = .{},
@@ -211,8 +209,6 @@ pub const OverlaySession = struct {
     last_badge_w: i32 = -1,
     badge_width: i32 = 0,
     last_badge_h: i32 = -1,
-    last_badge_angle: ?i32 = null,
-    last_arrow_size: i32 = 0,
 
     // Initialize an idle overlay controller bound to platform and config.
     pub fn init(allocator: std.mem.Allocator, platform: *const types.Platform, cfg: *config.Config) OverlaySession {
@@ -417,8 +413,6 @@ pub const OverlaySession = struct {
         self.bar_grab = null;
         self.rotation = .{};
         self.resize_fraction = .{ 0, 0 };
-        self.last_arrow_size = 0;
-        self.last_badge_angle = null;
         self.snap_manual = false;
         self.pending_action = .none;
         self.groups = if (self.cfg.remember_tools) .{
@@ -450,7 +444,11 @@ pub const OverlaySession = struct {
         self.selection = .{};
         self.snap_count = 0;
         self.snap_index = 0;
-        self.active_tool = .none;
+        // Keep the tool the user picked last time preselected for the next capture.
+        self.active_tool = if (self.cfg.remember_tools and self.cfg.last_tool <= @backingInt(ToolKind.star))
+            @fromBackingInt(@intCast(self.cfg.last_tool))
+        else
+            .none;
         self.picked_anno = null;
         self.typing_text = false;
         self.key_focus = false;
@@ -497,6 +495,7 @@ pub const OverlaySession = struct {
             return false;
         }
         self.pin_edit = true;
+        self.active_tool = .none;
         self.phase = .editing;
         self.selection = frame;
         self.setup_initial_layers();
@@ -1136,21 +1135,8 @@ pub const OverlaySession = struct {
     pub fn on_key(self: *OverlaySession, event: *const types.KeyEvent) void {
         if (self.phase == .idle) return;
         self.alt_held = event.modifiers & types.MOD_ALT != 0;
-        if (event.is_down) {
-            self.emit_input(.key, @intCast(@backingInt(event.key)), event.modifiers, 0);
-        } else if (self.phase != .rotating) return;
-
-        if (self.phase == .rotating) {
-            if (event.is_down and event.key == .escape) {
-                self.rotation = self.rotation_before_drag;
-                self.phase = .editing;
-                self.dirty_layers = true;
-                self.dirty_badge = true;
-            } else if (event.virtual_key == 0x10 or event.virtual_key == 0x12) {
-                self.update_rotation(event.modifiers);
-            } else return;
-            return self.flush_layers();
-        }
+        if (!event.is_down) return;
+        self.emit_input(.key, @intCast(@backingInt(event.key)), event.modifiers, 0);
         // Only the standalone picker remembers its format and stays open.
         if (self.size_editor == null and (self.color_pick_only or self.phase == .choosing or self.phase == .dragging_select)) {
             if (event.virtual_key == 0x10 or event.key == .tab) {
@@ -1565,20 +1551,6 @@ pub const OverlaySession = struct {
         self.dirty_canvas = true;
     }
 
-    // Recompute from the original drag, including when only Shift or Alt
-    // changes. Within two pixels of the pivot the direction is unstable.
-    fn update_rotation(self: *OverlaySession, modifiers: u32) void {
-        const dx = 2 * @as(i64, self.cursor.x) - self.selection.left - self.selection.right;
-        const dy = 2 * @as(i64, self.cursor.y) - self.selection.top - self.selection.bottom;
-        if (dx * dx + dy * dy < 16) return;
-        const delta = Rotation.angle(self.selection, self.cursor) - Rotation.angle(self.selection, self.drag_anchor);
-        const next = Rotation.from_angle(self.rotation_before_drag.radians + delta, modifiers);
-        if (self.rotation.radians == next.radians) return;
-        self.rotation = next;
-        self.dirty_layers = true;
-        self.dirty_badge = true;
-    }
-
     // Keep image pixels, annotations and undo history in editor-local coordinates.
     fn move_pin(self: *OverlaySession, offset: Point) void {
         const move = self.platform.pin_move_editor orelse return;
@@ -1632,7 +1604,6 @@ pub const OverlaySession = struct {
                 self.dirty_magnifier = true;
                 self.dirty_badge = true;
             },
-            .rotating => self.update_rotation(event.modifiers),
             .moving_select => {
                 const dx = self.cursor.x - self.drag_anchor.x;
                 const dy = self.cursor.y - self.drag_anchor.y;
@@ -1739,7 +1710,6 @@ pub const OverlaySession = struct {
         typing,
         move,
         resize: ResizeHandle,
-        rotate,
         draw,
         box: ResizeHandle,
         endpoint: annotation.GrabPart,
@@ -1767,7 +1737,6 @@ pub const OverlaySession = struct {
         const local = self.rotation.map(self.selection, p, true);
         const inside = self.selection.contains(local.x, local.y);
         // Alt grabs the visible object regardless of the selected drawing tool.
-        // The rotation zone outside the selection keeps its precision modifier.
         if (inside and self.alt_held) {
             if (self.annotation_target(p, .none)) |hit| return hit;
         }
@@ -1803,11 +1772,6 @@ pub const OverlaySession = struct {
                 const label = self.rotation.map(self.badge_rect, p, true);
                 if (self.badge_rect.contains(label.x, label.y)) return .badge;
             }
-            if (self.cfg.rotate_selection and !inside) {
-                const dx: f32 = @floatFromInt(@min(@abs(local.x - self.selection.left), @abs(local.x - self.selection.right)));
-                const dy: f32 = @floatFromInt(@min(@abs(local.y - self.selection.top), @abs(local.y - self.selection.bottom)));
-                if (self.active_tool == .none or dx * dx + dy * dy <= 484 * scale * scale) return .rotate;
-            }
         }
 
         if (!inside) return .blank;
@@ -1842,7 +1806,6 @@ pub const OverlaySession = struct {
             .grabbing_endpoint => return .arrow,
             .moving_anno => return if (self.resize_anno == .none) .move else resize_cursor(self.resize_anno, 0),
             .resizing_select => return resize_cursor(self.active_handle, self.rotation.radians),
-            .rotating => return .rotate,
             .drawing_anno => return if (self.active_tool == .marker) .marker else .cross,
             .editing => {},
             else => return .cross,
@@ -1853,7 +1816,6 @@ pub const OverlaySession = struct {
             .endpoint => .arrow,
             .box => |h| resize_cursor(h, 0),
             .resize => |h| resize_cursor(h, self.rotation.radians),
-            .rotate => .rotate,
             .badge => .arrow,
             .typing => .text,
             .blank => switch (self.active_tool) {
@@ -1890,12 +1852,6 @@ pub const OverlaySession = struct {
     fn handle_pointer_down(self: *OverlaySession, event: *const types.PointerEvent) void {
         self.set_hover(.{}, false);
         if (event.button == .right) {
-            if (self.phase == .rotating) {
-                self.rotation = self.rotation_before_drag;
-                self.phase = .editing;
-                self.dirty_layers = true;
-                return;
-            }
             if (self.phase == .editing and !self.sampling_color) {
                 if (self.tb_layout.hit_prop_action(event.x, event.y) == .text_outline) {
                     const initial = if (self.picked_anno) |i| self.annotations.items.items[i].stroke_color_rgb else self.cfg.text_outline_color;
@@ -1994,13 +1950,6 @@ pub const OverlaySession = struct {
                         self.text_cursor.dragging = true;
                         return;
                     },
-                    .rotate => {
-                        self.rotation_before_drag = self.rotation;
-                        self.phase = .rotating;
-                        self.drag_anchor = self.cursor;
-                        self.dirty_layers = true;
-                        return;
-                    },
                     .box, .endpoint => {
                         if (!self.capture_edit_snapshot(self.picked_anno orelse return)) return;
                         if (hit == .box) {
@@ -2088,7 +2037,7 @@ pub const OverlaySession = struct {
                     self.dirty_layers = true;
                 } else self.accept_selection(false);
             },
-            .moving_select, .resizing_select, .rotating => {
+            .moving_select, .resizing_select => {
                 // Opposite handles can coincide for a frame while crossing.
                 // Never leave the editor without a usable selection on release.
                 if (self.phase == .resizing_select and !selectable(self.selection)) self.selection = self.selection_before_drag;
@@ -2305,6 +2254,7 @@ pub const OverlaySession = struct {
             self.cfg.shape_tool = @backingInt(self.groups.shape);
             self.cfg.brush_tool = @backingInt(self.groups.brush);
             self.cfg.stroke_choice = self.groups.stroke;
+            self.cfg.last_tool = @backingInt(tool);
         }
     }
 
@@ -3225,60 +3175,6 @@ pub const OverlaySession = struct {
         }
     }
 
-    // A stationary direction cue must not cover a note. Check its two
-    // parts separately so moving the note away leaves the gap usable.
-    fn covers_text(self: *const OverlaySession, frame: Rect, scale: f32) bool {
-        if (frame.intersect(self.canvas_bounds).is_empty()) return false;
-        for (self.annotations.items.items) |*a| {
-            if (!a.has_text()) continue;
-            if (a.tool == .number and !frame.intersect(a.number_box(scale)).is_empty()) return true;
-            if (!frame.intersect(a.caption_box(scale)).is_empty()) return true;
-        }
-        return false;
-    }
-
-    fn tilt_badge(self: *OverlaySession, full: Rect, scale: f32, badge: types.LayerHandle, direction: types.LayerHandle, upload: anytype, set_box: anytype) void {
-        const ctx = self.platform.context;
-        const sel = self.selection;
-        const rot = self.rotation;
-        const moving = self.phase == .rotating;
-        const arrow = rotation_ui.Compass.layout(rot, sel, scale, moving);
-        const side = arrow.frame.width();
-        const degrees: i32 = @intFromFloat(@round(rot.radians * (1800.0 / std.math.pi)));
-        if (degrees != self.last_badge_angle or sel.width() != self.last_badge_w or sel.height() != self.last_badge_h)
-            self.badge_width = toolbar.badge_width(self.platform, sel.width(), sel.height(), degrees, scale);
-        const w = self.badge_width;
-        const h: i32 = @intFromFloat(@round(22 * scale));
-        const wf: f32 = @floatFromInt(w);
-        const hf: f32 = @floatFromInt(h);
-        const rw: i32 = @intFromFloat(@ceil(@abs(rot.c) * wf + @abs(rot.s) * hf));
-        const rh: i32 = @intFromFloat(@ceil(@abs(rot.s) * wf + @abs(rot.c) * hf));
-        const gap: i32 = @intFromFloat(@round(4 * scale));
-        const pos = rot.map(sel, .{ .x = sel.left + @divTrunc(w, 2), .y = sel.top - gap - @divTrunc(h, 2) }, false);
-        const x = std.math.clamp(pos.x - @divTrunc(rw, 2), 0, @max(0, full.right - rw));
-        const y = std.math.clamp(pos.y - @divTrunc(rh, 2), 0, @max(0, full.bottom - rh));
-        if (degrees != self.last_badge_angle or sel.width() != self.last_badge_w or sel.height() != self.last_badge_h or side != @abs(self.last_arrow_size) or moving != (self.last_arrow_size < 0)) {
-            const label_len: usize = @intCast(w * h);
-            const needed: usize = @intCast(@max(w * h + rw * rh, side * side));
-            if (!self.prepare_scratch(&self.badge_buf, needed)) return;
-            toolbar.render_size_badge(self.badge_buf, w, h, sel.width(), sel.height(), degrees, scale, self.platform);
-            const dest = self.badge_buf[label_len..];
-            rotation_ui.rotate_label(rot, self.badge_buf[0..label_len], w, h, dest, rw, rh);
-            upload(ctx, badge, .{ .right = rw, .bottom = rh }, dest.ptr, rw, rh, rw);
-            arrow.paint(rot, self.badge_buf);
-            upload(ctx, direction, .{ .right = side, .bottom = side }, self.badge_buf.ptr, side, side, side);
-            self.last_badge_w = sel.width();
-            self.last_badge_h = sel.height();
-            self.last_badge_angle = degrees;
-            self.last_arrow_size = if (moving) -side else side;
-        }
-        const bx = x + @divTrunc(rw - w, 2);
-        const by = y + @divTrunc(rh - h, 2);
-        self.badge_rect = .{ .left = bx, .top = by, .right = bx + w, .bottom = by + h };
-        set_box(ctx, badge, .{ .left = x, .top = y, .right = x + rw, .bottom = y + rh }, 255, true);
-        set_box(ctx, direction, arrow.frame, 255, @min(sel.width(), sel.height()) >= 10 and (moving or !self.covers_text(arrow.frame, scale)));
-    }
-
     // Synchronize retained compositor layers with collision-free UI placement.
     pub fn flush_layers(self: *OverlaySession) void {
         if (self.phase == .idle) return;
@@ -3348,7 +3244,7 @@ pub const OverlaySession = struct {
             set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .frame_left), .{ .left = sel.left - bw, .top = sel.top, .right = sel.left, .bottom = sel.bottom }, 255, has_sel and !rotated);
             set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .frame_right), .{ .left = sel.right, .top = sel.top, .right = sel.right + bw, .bottom = sel.bottom }, 255, has_sel and !rotated);
 
-            const show_tb = (self.phase == .editing or self.phase == .rotating or self.phase == .drawing_anno or self.phase == .moving_anno or self.phase == .grabbing_endpoint);
+            const show_tb = (self.phase == .editing or self.phase == .drawing_anno or self.phase == .moving_anno or self.phase == .grabbing_endpoint);
             const show_props = show_tb and (self.active_tool != .none or self.picked_anno != null);
             if (show_tb) self.tb_layout = toolbar.ToolbarLayout.compute(sel, self.control_bounds(), s, show_props, pstate, self.bar_position);
             if (self.phase == .choosing or self.phase == .dragging_select) self.tb_layout = .{};
@@ -3633,16 +3529,8 @@ pub const OverlaySession = struct {
             // the badge behind the editor near the top of the display.
             set_box(self.platform.context, badge_layer, .{}, 255, false);
             set_box(self.platform.context, arrow_layer, .{}, 255, false);
-        } else if (has_sel and (rotated or self.phase == .rotating)) {
-            if (upload) |up| self.tilt_badge(full, s, badge_layer, arrow_layer, up, set_box);
         } else if (has_sel) {
-            if (self.last_arrow_size != 0) {
-                set_box(self.platform.context, arrow_layer, .{}, 255, false);
-                self.last_arrow_size = 0;
-                self.last_badge_angle = null;
-                self.last_badge_w = -1;
-                self.dirty_badge = true;
-            }
+            set_box(self.platform.context, arrow_layer, .{}, 255, false);
             const size = self.badge_size();
             const changed = size.width != self.last_badge_w or size.height != self.last_badge_h;
             if (changed) self.badge_width = toolbar.badge_width(self.platform, size.width, size.height, null, s);
@@ -3698,7 +3586,6 @@ pub const OverlaySession = struct {
             self.badge_rect = .{};
             set_box(self.platform.context, badge_layer, .{}, 255, false);
             set_box(self.platform.context, arrow_layer, .{}, 255, false);
-            self.last_arrow_size = 0;
         }
 
         if (self.platform.layer_commit) |commit_fn| commit_fn(self.platform.context);

@@ -63,7 +63,12 @@ pub const Actions = struct {
         return switch (id) {
             .none => false,
             .action_long, .action_rec => !pin,
-            .action_ocr, .action_ocr_copy => ocr,
+            // Compact the regular capture toolbar: undo/redo/save/pin and
+            // copy-text stay reachable through the editor shortcuts, so
+            // they get no buttons. Pin editing keeps every action.
+            .action_undo, .action_redo, .action_save, .action_pin => pin,
+            .action_ocr => ocr,
+            .action_ocr_copy => ocr and pin,
             else => true,
         };
     }
@@ -591,7 +596,7 @@ pub const ToolbarLayout = struct {
     pub fn compute(sel: Rect, bounds: Rect, scale: f32, show_props: bool, state: PropBarState, position: ?types.Point) ToolbarLayout {
         var b = ToolbarLayout{ .stroke = state.groups.stroke };
         const gap = px(6, scale);
-        const count: i32 = 16 + 2 * @as(i32, @intFromBool(state.show_ocr)) - 2 * @as(i32, @intFromBool(state.pin_edit));
+        const count: i32 = 12 + @as(i32, @intFromBool(state.show_ocr)) + 2 * @as(i32, @intFromBool(state.pin_edit));
         const split = count * px(30, scale) + 2 * (px(9, scale) + px(4, scale)) > bounds.width();
         var bs = @min(px(30, scale), 255);
         var tw: i32 = 0;

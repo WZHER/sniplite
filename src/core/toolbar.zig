@@ -596,7 +596,12 @@ pub const ToolbarLayout = struct {
     pub fn compute(sel: Rect, bounds: Rect, scale: f32, show_props: bool, state: PropBarState, position: ?types.Point) ToolbarLayout {
         var b = ToolbarLayout{ .stroke = state.groups.stroke };
         const gap = px(6, scale);
-        const count: i32 = 12 + @as(i32, @intFromBool(state.show_ocr)) + 2 * @as(i32, @intFromBool(state.pin_edit));
+        // Exact visible-button count: regular = 8 tools + long/rec/ocr/close/ok
+        // (+ocr); pin-edit drops long/rec but keeps undo/redo/pin/save and both
+        // ocr entries. The fit loop sizes the surface from this, so an
+        // underestimate would draw the last button past the bar surface.
+        const count: i32 = 12 + 2 * @as(i32, @intFromBool(state.pin_edit)) +
+            (1 + @as(i32, @intFromBool(state.pin_edit))) * @as(i32, @intFromBool(state.show_ocr));
         const split = count * px(30, scale) + 2 * (px(9, scale) + px(4, scale)) > bounds.width();
         var bs = @min(px(30, scale), 255);
         var tw: i32 = 0;

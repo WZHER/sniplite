@@ -165,7 +165,8 @@ typedef struct {
 enum {
     SNIP_REC_FORMAT = 1, SNIP_REC_FPS, SNIP_REC_AUDIO, SNIP_REC_CURSOR,
     SNIP_REC_CLICK, SNIP_REC_TIMER, SNIP_REC_START, SNIP_REC_CANCEL,
-    SNIP_REC_MUTE, SNIP_REC_PAUSE, SNIP_REC_DISCARD, SNIP_REC_STOP
+    SNIP_REC_MUTE, SNIP_REC_PAUSE, SNIP_REC_DISCARD, SNIP_REC_STOP,
+    SNIP_REC_COPY
 };
 void snip_core_record_init(snip_record_bar_t *bar, bool as_gif);
 /* Apply shared control rules before executing native effects. */

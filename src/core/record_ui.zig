@@ -22,7 +22,7 @@ const box = ui_style.box;
 const surface = ui_style.surface;
 const icon = ui_style.icon;
 
-const Control = enum(i32) { format = 1, fps, audio, cursor, click, timer, start, cancel, mute, pause, discard, stop };
+const Control = enum(i32) { format = 1, fps, audio, cursor, click, timer, start, cancel, mute, pause, discard, stop, copy };
 const gif = @backingInt(config.RecFormat.gif);
 const mac = @import("builtin").os.tag == .macos;
 
@@ -74,7 +74,7 @@ fn visible(bar: *const Bar, id: Control, click_effects: bool) bool {
 }
 
 pub fn apply(bar: *Bar, control: i32, counting: bool, click_effects: bool, stream: *events.Stream) bool {
-    if (bar.finishing or control < @backingInt(Control.format) or control > @backingInt(Control.stop)) return false;
+    if (bar.finishing or control < @backingInt(Control.format) or control > @backingInt(Control.copy)) return false;
     const id: Control = @fromBackingInt(control);
     if (counting and id != .cancel and id != .start) return false;
     if (id != .cursor and bar.live != (control >= @backingInt(Control.mute))) return false;
@@ -107,7 +107,7 @@ pub fn apply(bar: *Bar, control: i32, counting: bool, click_effects: bool, strea
         .timer => bar.countdown = if (bar.countdown != 0) 0 else if (bar.saved_countdown != 0) bar.saved_countdown else 3,
         .mute => bar.muted = !bar.muted,
         .pause => bar.paused = !bar.paused,
-        .start, .cancel, .discard, .stop => {},
+        .start, .cancel, .discard, .stop, .copy => {},
     }
     return true;
 }
@@ -170,6 +170,7 @@ pub const Bar = extern struct {
                 l.tr(if (b.paused) .rec_resume else .rec_pause),
             .discard => l.tr(.discard_recording),
             .stop => l.tr(.stop_recording),
+            .copy => l.tr(.copy),
         };
     }
 
@@ -229,7 +230,7 @@ pub const Bar = extern struct {
     pub fn layout(b: *const Bar, scale: f32, x: i32, y: i32, pixels: ?[*]u32, platform: *const types.Platform, cfg: *const config.Config, click_effects: bool, tip: ?*Hint) i32 {
         const fmt = if (b.format == 1) "GIF" else if (b.format == 2) "WMV" else "MP4";
         const ready = [_]Control{ .format, .fps, .audio, .cursor, .click, .timer, .start, .cancel };
-        const live = [_]Control{ .cursor, .mute, .pause, .discard, .stop };
+        const live = [_]Control{ .cursor, .mute, .pause, .discard, .stop, .copy };
         const controls: []const Control = if (b.live) &live else &ready;
         const side = px(30, scale);
         const pad = px(4, scale);
@@ -315,6 +316,7 @@ pub const Bar = extern struct {
                 .pause => if (b.paused) .play else .pause,
                 .discard => .trash,
                 .stop => .stop,
+                .copy => .ocr_copy,
                 else => null,
             };
             if (glyph) |g| {

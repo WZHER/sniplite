@@ -7,6 +7,7 @@
 
 #include "win_media.h"
 #include "win_labels.h"
+#include <shlobj.h>
 #include <windowsx.h>
 
 enum { EDGE_L = 1, EDGE_T = 2, EDGE_R = 4, EDGE_B = 8, MOVE_FRAME = 15 };
@@ -28,7 +29,7 @@ typedef struct {
     LONG cursor, mute, complete;
     int edges, frame_t, remaining;
     ULONGLONG start, paused_at, delay;
-    bool discard, started, dialog, border, panning;
+    bool discard, started, dialog, border, panning, copy_mode, copy_done;
     UINT shortcuts;
     HRESULT result;
     bool published;
@@ -45,6 +46,7 @@ static bool pause_allowed;
 static int px(int n) { return lroundf(n * g_rec.scale); }
 static bool ready(void) { return !g_rec.bar.live && !g_rec.delay; }
 static void rec_action(int id);
+static void rec_copy(void);
 
 /* A nested screenshot owns Enter and Esc until its last editor closes.
  * Restore the bindings for the current stage, even if recording started
@@ -416,7 +418,7 @@ static DWORD WINAPI record_worker(void *unused) {
     g_rec.result = hr == S_OK ? close_hr : hr;
     /* The UI publishes its one-time discard decision before signalling stop.
      * A failed or unsignalled worker must not read it or edit the file. */
-    if (g_rec.result == S_OK && WaitForSingleObject(g_rec.stop, 0) == WAIT_OBJECT_0 && !g_rec.discard) {
+    if (g_rec.result == S_OK && WaitForSingleObject(g_rec.stop, 0) == WAIT_OBJECT_0 && !g_rec.discard && !g_rec.copy_mode) {
         if (g_rec.output.tag_hd_mp4) rec_tag_mp4(g_rec.params.path);
         // Publishing to another volume can block on a full file copy.
         uint64_t bytes;
@@ -455,10 +457,31 @@ static bool create_record_temp(const WCHAR *folder, int n, DWORD access) {
     return true;
 }
 
+/* Remove copied files left from a previous copy-to-clipboard session. They
+ * live in the system temp dir under the sniplite-rec-<timestamp> name, which
+ * never collides with normally published recordings (sniplite-<pid>-<tick>). */
+static void rec_clean_copied(void) {
+    WCHAR folder[MAX_PATH];
+    DWORD len = GetTempPathW(MAX_PATH, folder);
+    if (!len || len >= MAX_PATH) return;
+    WCHAR pattern[MAX_PATH];
+    if (wsprintfW(pattern, L"%ssniplite-rec-*.*", folder) >= MAX_PATH) return;
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileW(pattern, &fd);
+    if (find == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        WCHAR full[MAX_PATH];
+        if (wsprintfW(full, L"%s%s", folder, fd.cFileName) < MAX_PATH) DeleteFileW(full);
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+}
+
 /* Keep the encoder on a local disk. When the output is on another fixed
  * drive, write beside it and finish with a rename instead of a full copy.
  * Missing, long, remote or unwritable folders retain the system temp path. */
 static bool record_temp(void) {
+    rec_clean_copied();
     WCHAR folder[MAX_PATH];
     DWORD len = GetTempPathW(MAX_PATH, folder);
     const WCHAR *dst = g_rec.destination;
@@ -529,6 +552,60 @@ static bool record_size(uint64_t *bytes) {
     return true;
 }
 
+/* Put the finished recording on the clipboard as a file (CF_HDROP) instead of
+ * publishing it to the save folder. The temp file is renamed to a friendly
+ * name in the system temp dir; the next recording cleans such leftovers. */
+static bool clipboard_files(HWND owner, const WCHAR *path) {
+    size_t len = wcslen(path);
+    size_t bytes = sizeof(DROPFILES) + (len + 2) * sizeof(WCHAR);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!mem) return false;
+    DROPFILES *df = (DROPFILES *)GlobalLock(mem);
+    if (!df) {
+        GlobalFree(mem);
+        return false;
+    }
+    df->pFiles = sizeof(DROPFILES);
+    df->fWide = TRUE;
+    WCHAR *files = (WCHAR *)((uint8_t *)df + sizeof(DROPFILES));
+    wcscpy(files, path);
+    files[len + 1] = 0;
+    GlobalUnlock(mem);
+    if (!OpenClipboard(owner)) {
+        GlobalFree(mem);
+        return false;
+    }
+    EmptyClipboard();
+    HGLOBAL set = SetClipboardData(CF_HDROP, mem);
+    CloseClipboard();
+    if (!set) GlobalFree(mem);
+    return set != NULL;
+}
+
+static bool rec_rename_copied(WCHAR *out, size_t out_chars) {
+    WCHAR folder[MAX_PATH];
+    DWORD len = GetTempPathW(MAX_PATH, folder);
+    if (!len || len >= MAX_PATH) return false;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    WCHAR name[MAX_PATH];
+    if (wsprintfW(name, L"sniplite-rec-%04d%02d%02d-%02d%02d%02d.%s",
+                  t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, rec_ext()) >= MAX_PATH)
+        return false;
+    if ((size_t)len + wcslen(name) + 1 > out_chars) return false;
+    wsprintfW(out, L"%s%s", folder, name);
+    // The part file may sit on the save drive; MOVEFILE_COPY_ALLOWED covers both.
+    if (!MoveFileExW(g_rec.params.path, out, MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH))
+        return false;
+    return true;
+}
+
+static void rec_copy(void) {
+    if (!g_rec.worker || g_rec.bar.finishing) return;
+    g_rec.copy_mode = true;
+    rec_finish(false);
+}
+
 /* Another screenshot can change the active app while the recorder is open.
  * Keep the original folder, title and timestamp, just as in 1.x. */
 static void record_destination(void) {
@@ -596,6 +673,21 @@ static void record_save(bool quitting) {
     ShowWindow(g_rec.pan, SW_HIDE);
     ShowWindow(g_rec.guide_hwnd, SW_HIDE);
     ShowWindow(g_rec.bar_hwnd, SW_HIDE);
+    if (g_rec.copy_mode && !g_rec.copy_done) {
+        // Copy-to-clipboard: rename the temp file to a friendly name and put
+        // the file itself on the clipboard; never publish to the save folder.
+        g_rec.copy_done = true;
+        WCHAR final_path[MAX_PATH];
+        win_label_t notice;
+        if (rec_rename_copied(final_path, COUNTOF(final_path)) &&
+            clipboard_files(g_rec.bar_hwnd, final_path)) {
+            win_notice(win_label(notice, WL_COPIED), 1400);
+        } else {
+            record_error(WL_COPY_FAILED, NULL);
+        }
+        win_rec_cleanup();
+        return;
+    }
     const WCHAR *temp = g_rec.params.path;
     if (g_rec.published) {
         record_notice(g_rec.destination, quitting);
@@ -692,6 +784,7 @@ static void rec_action(int id) {
         case SNIP_REC_PAUSE: rec_pause(); return;
         case SNIP_REC_DISCARD: rec_finish(true); return;
         case SNIP_REC_STOP: rec_finish(false); return;
+        case SNIP_REC_COPY: rec_copy(); return;
     }
     InvalidateRect(g_rec.bar_hwnd, NULL, FALSE);
     rec_tip();

@@ -186,6 +186,7 @@ bool snip_core_pin_edit(snip_rect_t frame);
 uint32_t snip_core_pin_key(uint32_t key, uint32_t modifiers);
 void snip_core_pin_label(uint32_t command, char label[32]);
 void snip_core_pin_default(bool top);
+void snip_core_pin_borderless(bool borderless);
 bool snip_core_pin_ocr(const uint32_t *pixels, int32_t width, int32_t height);
 
 /* Shared live settings for native OS integration. */
@@ -206,7 +207,7 @@ typedef struct {
 } snip_hotkey_t;
 typedef struct {
     bool show_tray, autostart, open_capture, yield_fullscreen;
-    bool pin_top, pin_text, rec_border, rec_cursor;
+    bool pin_top, pin_text, pin_borderless, rec_border, rec_cursor;
     bool app_prefix, app_title, ocr_table, capture_gdi;
     int32_t fps, rec_quality, rec_kbps, rec_countdown, rec_format, rec_audio, detect_mode;
     bool rec_click_fx, hdr_output, ocr_enabled, save_jpeg;

@@ -35,6 +35,7 @@ const NativeSettings = extern struct {
     yield_fullscreen: bool,
     pin_top: bool,
     pin_text: bool,
+    pin_borderless: bool,
     rec_border: bool,
     rec_cursor: bool,
     app_prefix: bool,
@@ -548,6 +549,14 @@ pub export fn snip_core_pin_default(top: bool) callconv(.c) void {
     state.store();
 }
 
+// Global toggle: pins draw no selection frame at all (neither the
+// foreground blue nor the idle gray outline).
+pub export fn snip_core_pin_borderless(borderless: bool) callconv(.c) void {
+    const state = &(core_state orelse return);
+    state.cfg.pin_borderless = borderless;
+    state.store();
+}
+
 // Keep the current zoom and position whenever the whole pin fits. Only
 // constrain the editor, never the floating window restored on exit.
 pub export fn snip_core_pin_frame(view: types.Rect, width: i32, height: i32) callconv(.c) types.Rect {
@@ -599,6 +608,7 @@ fn native_settings(cfg: *const config.Config, has_ocr: bool) NativeSettings {
         .yield_fullscreen = cfg.yield_hotkey_fullscreen,
         .pin_top = cfg.pin_always_on_top,
         .pin_text = cfg.pin_text_enabled,
+        .pin_borderless = cfg.pin_borderless,
         .rec_border = cfg.rec_border,
         .rec_cursor = cfg.rec_cursor,
         .app_prefix = cfg.app_name_prefix,

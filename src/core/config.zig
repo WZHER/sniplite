@@ -317,6 +317,7 @@ pub const Config = struct {
     // Pin
     pin_always_on_top: bool = true,
     pin_text_enabled: bool = true,
+    pin_borderless: bool = false,
 
     // Record
     rec_follow_save_dir: bool = true,
@@ -468,6 +469,7 @@ pub const Config = struct {
             2 => {
                 self.pin_always_on_top = def.pin_always_on_top;
                 self.pin_text_enabled = def.pin_text_enabled;
+                self.pin_borderless = def.pin_borderless;
             },
             3 => {
                 self.rec_follow_save_dir = def.rec_follow_save_dir;

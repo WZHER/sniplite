@@ -305,6 +305,7 @@ pub const Bar = extern struct {
             }
             const ink = if (disabled) pal.disabled_ink else switch (id) {
                 .start => pal.ok_green,
+                .copy => pal.ok_green,
                 .stop => pal.record_stop,
                 else => pal.button_ink(false, on),
             };
@@ -316,7 +317,7 @@ pub const Bar = extern struct {
                 .pause => if (b.paused) .play else .pause,
                 .discard => .trash,
                 .stop => .stop,
-                .copy => .ocr_copy,
+                .copy => .ok,
                 else => null,
             };
             if (glyph) |g| {

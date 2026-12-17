@@ -1474,13 +1474,14 @@ fn draw_text_aligned(
     // ClearType path: GDI renders subpixel-antialiased text when the surface
     // background is known. Sample the background behind the label first.
     if (platform.text_rasterize_bgra) |bgra_fn| {
-        if (needed <= CLEARTYPE_BUF.len) {
+        if (needed * 4 <= CLEARTYPE_BUF.len) {
             const ct_buf: [*]u8 = @ptrCast(&CLEARTYPE_BUF);
             const bgx = @max(surf.clip.left, @min(tx - 1, surf.clip.right - 1));
             const bgy = std.math.clamp(ty, surf.clip.top, surf.clip.bottom - 1);
             const bg_rgb = surf.pixel_ptr(bgx, bgy)[0] & 0x00FFFFFF;
-            if (bgra_fn(platform.context, font, label.ptr, label.len, bg_rgb, color_rgb, ct_buf, max_w, max_h, max_w)) {
-                draw.draw_bgra(surf, tx, ty, ct_buf, max_w, max_h, max_w);
+            const ct_stride = max_w * 4;
+            if (bgra_fn(platform.context, font, label.ptr, label.len, bg_rgb, color_rgb, ct_buf, max_w, max_h, ct_stride)) {
+                draw.draw_bgra(surf, tx, ty, ct_buf, max_w, max_h, ct_stride);
                 return;
             }
         }

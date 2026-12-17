@@ -148,7 +148,7 @@ static HFONT create_win_font(const snip_font_t *font, const wchar_t *face, bool 
  * fonts and one reusable grayscale scratch surface until the capture closes. */
 static struct {
     HDC dc;
-    const wchar_t *faces[4];
+    const wchar_t *faces[8];
     wchar_t names[8][LF_FACESIZE];
     HFONT fonts[8];
     snip_font_t keys[8];

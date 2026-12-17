@@ -69,6 +69,7 @@ const Key = enum(u8) {
     rec_cursor,
     rec_audio,
     rec_click_fx,
+    rec_toolbar,
     color_hex,
     picker_live,
     ocr_enabled,
@@ -96,6 +97,7 @@ const flags = [_]struct { Key, Text }{
     .{ .hdr_output, "hdr_output" },                 .{ .pin_top, "pin_always_on_top" },                .{ .pin_text, "pin_text_enabled" },
     .{ .pin_borderless, "pin_borderless" },
     .{ .rec_border, "rec_border" },                 .{ .rec_cursor, "rec_cursor" },                    .{ .rec_click_fx, "rec_click_fx" },
+    .{ .rec_toolbar, "rec_toolbar" },
     .{ .color_hex, "picker_hex_default" },          .{ .picker_live, "picker_live" },                  .{ .ocr_enabled, "ocr_enabled" },
     .{ .ocr_preserve_table, "ocr_preserve_table" }, .{ .block_fullscreen, "yield_hotkey_fullscreen" },
 };

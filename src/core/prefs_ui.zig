@@ -107,6 +107,7 @@ const WidgetId = enum(u16) {
     rec_rate = 409,
     rec_audio = 410,
     rec_click_fx = 411,
+    rec_toolbar = 412,
     // Color Picker
     pick_hex = 500,
     pick_rgb = 501,
@@ -418,6 +419,7 @@ pub const PrefsUi = struct {
                 self.add_check(x0, &y, pane_w, row_h, gap, .rec_border, locale.tr(.show_recording_area_border), cfg.rec_border);
                 self.add_check(x0, &y, pane_w, row_h, gap, .rec_cursor, locale.tr(.capture_mouse_cursor), cfg.rec_cursor);
                 if (cfg.rec_cursor and self.click_effects_available) self.add_check(x0, &y, pane_w, row_h, gap, .rec_click_fx, locale.tr(.highlight_mouse_clicks), cfg.rec_click_fx);
+                self.add_check(x0, &y, pane_w, row_h, gap, .rec_toolbar, locale.tr(.show_recording_toolbar), cfg.rec_toolbar);
                 y += dip(scale, 4);
                 self.add_button(x0, &y, btn_w, row_h, gap, .rec_jump_keys, locale.tr(.set_recording_hotkey));
             },
@@ -1092,6 +1094,7 @@ pub const PrefsUi = struct {
             .rec_border => cfg.rec_border = !cfg.rec_border,
             .rec_cursor => cfg.rec_cursor = !cfg.rec_cursor,
             .rec_click_fx => cfg.rec_click_fx = !cfg.rec_click_fx,
+            .rec_toolbar => cfg.rec_toolbar = !cfg.rec_toolbar,
             .pick_hex => cfg.picker_hex_default = true,
             .pick_rgb => cfg.picker_hex_default = false,
             .pick_live => cfg.picker_live = !cfg.picker_live,

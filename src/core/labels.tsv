@@ -182,6 +182,7 @@ audio	Audio	音频	音訊	音声	오디오	Audio	Audio	Audio
 show_recording_area_border	Show recording border	显示录屏边框	顯示錄影邊框	録画範囲の枠を表示	녹화 영역 테두리 표시	Afficher le cadre d’enregistrement	Aufnahmerahmen anzeigen	Mostrar el borde de grabación
 capture_mouse_cursor	Record cursor	录制鼠标	錄製游標	カーソルを録画	커서 녹화	Capturer le curseur	Cursor aufnehmen	Grabar cursor
 highlight_mouse_clicks	Click highlight	点击高亮	點擊高亮	クリック強調	클릭 강조	Surligner les clics	Klick hervorheben	Resaltar clics
+show_recording_toolbar	Show toolbar while recording	录屏时显示工具栏	錄影時顯示工具列	録画中にツールバーを表示	녹화 중 도구 모음 표시	Afficher la barre d’outils pendant l’enregistrement	Symbolleiste während der Aufnahme anzeigen	Mostrar la barra de herramientas al grabar
 set_recording_hotkey	Set recording shortcut	设置录屏快捷键	設定錄影快速鍵	録画ショートカットを設定	녹화 단축키 설정	Raccourci d’enregistrement	Aufnahmekürzel festlegen	Configurar atajo de grabación
 copy_format	Copy format	复制格式	複製格式	コピー形式	복사 형식	Format de copie	Kopierformat	Formato de copia
 click_to_copy_tab_toggles	Click to copy. Tab toggles HEX/RGB. Esc exits.	单击复制颜色，按 Tab 切换 HEX 与 RGB，按 Esc 退出。	點一下複製顏色，按 Tab 切換 HEX 與 RGB，按 Esc 離開。	クリックでコピー、Tab で HEX/RGB 切替、Esc で終了。	클릭으로 복사, Tab으로 HEX/RGB 전환, Esc로 종료합니다.	Clic pour copier, Tab pour HEX/RGB, Échap pour quitter.	Klick kopiert, Tab wechselt HEX/RGB, Esc beendet.	Clic para copiar, Tab cambia HEX/RGB y Esc sale.

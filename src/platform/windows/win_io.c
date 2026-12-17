@@ -235,7 +235,8 @@ static void show_notice(POINT pt, const WCHAR *text, const WCHAR *detail, bool c
         DestroyWindow(notice);
         return;
     }
-    if (win_record_state() > 0) SetWindowDisplayAffinity(notice, WDA_EXCLUDEFROMCAPTURE);
+    /* Keep recording toasts capturable: DXGI turns WDA-excluded windows
+     * into opaque black rectangles on Windows 10 (issue #140). */
     int dpi = GetDpiForWindow(notice);
     int pad = MulDiv(16, dpi, 96);
     notice_font = notice_face(13, dpi, text);

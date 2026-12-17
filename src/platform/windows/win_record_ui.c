@@ -29,7 +29,7 @@ typedef struct {
     LONG cursor, mute, complete;
     int edges, frame_t, remaining;
     ULONGLONG start, paused_at, delay;
-    bool discard, started, dialog, border, panning, copy_mode, copy_done;
+    bool discard, started, dialog, border, panning, copy_mode, copy_done, show_toolbar;
     UINT shortcuts;
     HRESULT result;
     bool published;
@@ -47,6 +47,7 @@ static int px(int n) { return lroundf(n * g_rec.scale); }
 static bool ready(void) { return !g_rec.bar.live && !g_rec.delay; }
 static void rec_action(int id);
 static void rec_copy(void);
+static void rec_cancel_or_discard(void);
 
 /* A nested screenshot owns Enter and Esc until its last editor closes.
  * Restore the bindings for the current stage, even if recording started
@@ -123,6 +124,11 @@ static void rec_layout(void) {
         work = rec_bar_work(&placed);
         x = placed.left;
         y = placed.top;
+    }
+    if (g_rec.bar.live && !g_rec.show_toolbar) {
+        ShowWindow(g_rec.popup, SW_HIDE);
+        ShowWindow(g_rec.bar_hwnd, SW_HIDE);
+        return;
     }
     SetWindowPos(g_rec.bar_hwnd, HWND_TOPMOST, fit(x, work.left, work.right, w),
         fit(y, work.top, work.bottom, h), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -314,6 +320,10 @@ static LRESULT CALLBACK rec_guide_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             g_rec.panning = false;
             if (pan && !ready() && !g_rec.border) ShowWindow(g_rec.guide_hwnd, SW_HIDE);
             return 0;
+        case WM_RBUTTONDOWN: return 0;
+        case WM_RBUTTONUP:
+            if (!pan && ready()) rec_cancel_or_discard();
+            return 0;
         case WM_PAINT: {
             if (pan) break;
             PAINTSTRUCT ps;
@@ -351,6 +361,11 @@ static LRESULT CALLBACK rec_popup_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         rec_action(SNIP_REC_START);
         return 0;
     }
+    if (msg == WM_RBUTTONDOWN) return 0;
+    if (msg == WM_RBUTTONUP) {
+        rec_cancel_or_discard();
+        return 0;
+    }
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
@@ -378,6 +393,10 @@ static LRESULT CALLBACK rec_popup_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 
 static void rec_tip(void) {
     if (!g_rec.popup || g_rec.delay) return;
+    if (g_rec.bar.live && !g_rec.show_toolbar) {
+        ShowWindow(g_rec.popup, SW_HIDE);
+        return;
+    }
     int center;
     UINT hover = g_rec.bar.hover;
     bool bound = hover <= SNIP_REC_STOP && (g_rec.shortcuts & (1u << hover));
@@ -745,6 +764,14 @@ void win_record_shutdown(void) {
     } else win_rec_cleanup();
 }
 
+/* Right-click cancels setup/countdown or discards an active recording,
+ * mirroring the screenshot overlay's right-click cancel. */
+static void rec_cancel_or_discard(void) {
+    if (g_rec.dialog || g_rec.bar.finishing) return;
+    if (g_rec.bar.live) rec_finish(true);
+    else rec_action(SNIP_REC_CANCEL);
+}
+
 static void rec_action(int id) {
     snip_record_bar_t *b = &g_rec.bar;
     if (g_rec.dialog || (id == SNIP_REC_PAUSE && !g_rec.started)) return;
@@ -867,6 +894,10 @@ static LRESULT CALLBACK rec_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case WM_HOTKEY:
             if (wp <= SNIP_REC_STOP && (g_rec.shortcuts & (1u << wp))) rec_action((int)wp);
             return 0;
+        case WM_RBUTTONDOWN: return 0;
+        case WM_RBUTTONUP:
+            rec_cancel_or_discard();
+            return 0;
         case WM_MOUSEMOVE:
         case WM_LBUTTONDOWN:
         case WM_LBUTTONUP: {
@@ -919,7 +950,7 @@ static LRESULT CALLBACK rec_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             if (size && size <= g_rec.capacity) {
                 snip_core_record_bar(b, g_rec.scale, 0, 0, g_rec.pixels);
                 BITMAPINFO bi = {0};
-                bi.bmiHeader = (BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+                bi.bmiHeader = (BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
                 SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, g_rec.pixels, &bi, DIB_RGB_COLORS);
             }
             EndPaint(hwnd, &ps);
@@ -944,6 +975,7 @@ void win_record_start(void *ctx, int32_t display_index, snip_rect_t region, bool
     g_rec.work = info.rcWork;
     g_rec.scale = slot->scale_factor;
     g_rec.border = prefs.rec_border;
+    g_rec.show_toolbar = prefs.rec_toolbar;
     g_rec.params.options = (RecOptions){prefs.fps, prefs.rec_quality, prefs.rec_kbps};
     snip_core_record_init(&g_rec.bar, as_gif);
 
@@ -981,12 +1013,12 @@ void win_record_start(void *ctx, int32_t display_index, snip_rect_t region, bool
     popup_font(false);
     SetLayeredWindowAttributes(g_rec.guide_hwnd, 0, 255, LWA_ALPHA);
     SetLayeredWindowAttributes(g_rec.popup, 0, 255, LWA_ALPHA);
-    SetWindowDisplayAffinity(g_rec.bar_hwnd, WDA_EXCLUDEFROMCAPTURE);
-    SetWindowDisplayAffinity(g_rec.popup, WDA_EXCLUDEFROMCAPTURE);
-    if (g_rec.pan && SetLayeredWindowAttributes(g_rec.pan, 0, 1, LWA_ALPHA)) {
-        SetWindowDisplayAffinity(g_rec.pan, WDA_EXCLUDEFROMCAPTURE);
+    /* Do not mark the recording controls WDA_EXCLUDEFROMCAPTURE: DXGI
+     * Desktop Duplication renders such windows as opaque black rectangles
+     * on Windows 10 (issue #140). The toolbar is either captured as shown
+     * or hidden for the whole recording by rec_toolbar. */
+    if (g_rec.pan && SetLayeredWindowAttributes(g_rec.pan, 0, 1, LWA_ALPHA))
         SetTimer(g_rec.pan, TIMER_PAN, 16, NULL);
-    }
     win_record_shortcuts(true);
     rec_select(area);
 }

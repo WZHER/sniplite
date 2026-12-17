@@ -19,6 +19,9 @@ const ui_style = @import("ui_style.zig");
 const Rect = types.Rect;
 const NavGlyph = glyphs.NavGlyph;
 
+// Scratch space for the ClearType (BGRA) text path: 64K pixels * 4 bytes.
+var CLEARTYPE_BUF: [64 * 1024 * 4]u8 = undefined;
+
 pub const RIPPLE_MS: f64 = 320.0;
 
 // OS host action codes returned by mouse clicks on native-action buttons.
@@ -1468,5 +1471,19 @@ fn draw_text_aligned(
 
     const tx = if (center_x) @divTrunc(box.left + box.right - max_w, 2) else box.left;
     const ty = @divTrunc(box.top + box.bottom - max_h, 2);
+    // ClearType path: GDI renders subpixel-antialiased text when the surface
+    // background is known. Sample the background behind the label first.
+    if (platform.text_rasterize_bgra) |bgra_fn| {
+        if (needed <= CLEARTYPE_BUF.len) {
+            const ct_buf: [*]u8 = @ptrCast(&CLEARTYPE_BUF);
+            const bgx = @max(surf.clip.left, @min(tx - 1, surf.clip.right - 1));
+            const bgy = std.math.clamp(ty, surf.clip.top, surf.clip.bottom - 1);
+            const bg_rgb = surf.pixel_ptr(bgx, bgy)[0] & 0x00FFFFFF;
+            if (bgra_fn(platform.context, font, label.ptr, label.len, bg_rgb, color_rgb, ct_buf, max_w, max_h, max_w)) {
+                draw.draw_bgra(surf, tx, ty, ct_buf, max_w, max_h, max_w);
+                return;
+            }
+        }
+    }
     draw.draw_alpha_mask(surf, tx, ty, &alpha_buf, max_w, max_h, max_w, color_rgb, 255);
 }

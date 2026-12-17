@@ -106,6 +106,18 @@ typedef struct {
                            int32_t height,
                            int32_t stride_bytes);
 
+    /* ClearType (subpixel-antialiased) text rasterization into a BGRA buffer. */
+    bool (*text_rasterize_bgra)(void *context,
+                                const snip_font_t *font,
+                                const char *text_utf8,
+                                size_t text_len,
+                                uint32_t bg_rgb,
+                                uint32_t fg_rgb,
+                                uint8_t *buf,
+                                int32_t width,
+                                int32_t height,
+                                int32_t stride_bytes);
+
     /* Inform the OS input method of the active text annotation caret box. */
     void (*ime_set_caret)(void *context,
                           int32_t display_index,

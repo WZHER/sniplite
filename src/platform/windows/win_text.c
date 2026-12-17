@@ -126,7 +126,7 @@ static int samples(const snip_font_t *font) {
     return 1;
 }
 
-static HFONT create_win_font(const snip_font_t *font, const wchar_t *face) {
+static HFONT create_win_font(const snip_font_t *font, const wchar_t *face, bool cleartype) {
     return CreateFontW(
         -(int)(font->pixel_size * samples(font) + 0.5f),
         0,
@@ -139,7 +139,7 @@ static HFONT create_win_font(const snip_font_t *font, const wchar_t *face) {
         DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS,
         CLIP_DEFAULT_PRECIS,
-        ANTIALIASED_QUALITY,
+        cleartype ? CLEARTYPE_QUALITY : ANTIALIASED_QUALITY,
         DEFAULT_PITCH | FF_SWISS,
         face);
 }
@@ -149,9 +149,10 @@ static HFONT create_win_font(const snip_font_t *font, const wchar_t *face) {
 static struct {
     HDC dc;
     const wchar_t *faces[4];
-    wchar_t names[4][LF_FACESIZE];
-    HFONT fonts[4];
-    snip_font_t keys[4];
+    wchar_t names[8][LF_FACESIZE];
+    HFONT fonts[8];
+    snip_font_t keys[8];
+    bool cleartype[8];
     size_t next;
     HBITMAP dib;
     uint32_t *pixels;
@@ -168,7 +169,7 @@ void win_text_reset(void) {
 }
 
 /* Select a cached face for both measurement and rasterization. */
-static HDC select_font(const snip_font_t *font, const wchar_t *face) {
+static HDC select_font(const snip_font_t *font, const wchar_t *face, bool cleartype) {
     bool custom = font->family && *font->family;
     if (!cache.dc) {
         cache.dc = CreateCompatibleDC(NULL);
@@ -178,26 +179,28 @@ static HDC select_font(const snip_font_t *font, const wchar_t *face) {
     }
     for (size_t i = 0; i < ARRAYSIZE(cache.fonts); i++) {
         const snip_font_t *key = &cache.keys[i];
-        if (cache.fonts[i] && key->pixel_size == font->pixel_size && key->bold == font->bold &&
-            key->italic == font->italic && (cache.faces[i] == face || (custom && !lstrcmpW(cache.faces[i], face)))) {
+        if (cache.fonts[i] && cache.cleartype[i] == cleartype && key->pixel_size == font->pixel_size &&
+            key->bold == font->bold && key->italic == font->italic &&
+            (cache.faces[i] == face || (custom && !lstrcmpW(cache.faces[i], face)))) {
             SelectObject(cache.dc, cache.fonts[i]);
             return cache.dc;
         }
     }
-    HFONT hfont = create_win_font(font, face);
+    HFONT hfont = create_win_font(font, face, cleartype);
     if (!hfont) return NULL;
     size_t index = cache.next++ % ARRAYSIZE(cache.fonts);
     SelectObject(cache.dc, hfont);
     if (cache.fonts[index]) DeleteObject(cache.fonts[index]);
     cache.faces[index] = custom ? lstrcpynW(cache.names[index], face, LF_FACESIZE) : face;
     cache.keys[index] = *font;
+    cache.cleartype[index] = cleartype;
     cache.fonts[index] = hfont;
     return cache.dc;
 }
 
 /* Some Han forms, e.g. the Chinese language name, are absent from the
  * Japanese and Korean UI fonts. Avoid GDI font linking for these labels. */
-static HDC text_run(const snip_font_t *font, const wchar_t *wide, int remaining, int *length) {
+static HDC text_run(const snip_font_t *font, const wchar_t *wide, int remaining, int *length, bool cleartype) {
     int units = min(remaining, 8192);
     if (units < remaining && IS_HIGH_SURROGATE(wide[units - 1])) --units;
     *length = units;
@@ -209,7 +212,7 @@ static HDC text_run(const snip_font_t *font, const wchar_t *wide, int remaining,
         face = ui_face(lang);
         if (font->monospace && face == latin_ui) face = L"Consolas";
     }
-    HDC dc = select_font(font, face);
+    HDC dc = select_font(font, face, cleartype);
     if (dc && (lang == 4 || lang == 5 || face == custom)) {
         for (int i = 0; i < units; i++) {
             if (wide[i] < 0x3400 || wide[i] > 0x9fff) continue;
@@ -229,7 +232,7 @@ static HDC text_run(const snip_font_t *font, const wchar_t *wide, int remaining,
                     while (end < units && wide[end] >= 0x3400 && wide[end] <= 0x9fff) ++end;
                     *length = end;
                 }
-                return select_font(font, ui_face(2));
+                return select_font(font, ui_face(2), cleartype);
             }
             i += n - 1;
         }
@@ -260,7 +263,7 @@ snip_size_t win_text_measure(void *ctx, const snip_font_t *font, const char *tex
     int k = samples(font);
     SIZE sz = { 0, 0 };
     for (int at = 0, n; at < units; at += n) {
-        HDC dc = text_run(font, wide + at, units - at, &n);
+        HDC dc = text_run(font, wide + at, units - at, &n, false);
         SIZE span;
         if (!dc || !GetTextExtentPoint32W(dc, wide + at, n, &span)) goto done;
         sz.cx += span.cx;
@@ -291,7 +294,7 @@ void win_text_rasterize(void *ctx,
     wchar_t *wide = wide_text(text_utf8, len, local, &units);
     if (!wide) return;
     int n;
-    HDC dc = text_run(font, wide, units, &n);
+    HDC dc = text_run(font, wide, units, &n, false);
     if (!dc) goto done;
     int w = width * k, h = height * k;
     if (cache.width < w || cache.height < h) {
@@ -322,7 +325,7 @@ void win_text_rasterize(void *ctx,
         x += span.cx;
         if (x >= w) break;
         at += n;
-        if (!text_run(font, wide + at, units - at, &n)) goto done;
+        if (!text_run(font, wide + at, units - at, &n, false)) goto done;
     }
     GdiFlush();
 
@@ -348,6 +351,78 @@ void win_text_rasterize(void *ctx,
     }
 done:
     if (wide != local) free(wide);
+}
+
+/* Rasterize ClearType (subpixel-antialiased) text into a BGRA buffer.
+ * The background color must match the surface the text is composited onto. */
+bool win_text_rasterize_bgra(void *ctx,
+                            const snip_font_t *font,
+                            const char *text_utf8,
+                            size_t len,
+                            uint32_t bg_rgb,
+                            uint32_t fg_rgb,
+                            uint8_t *buf,
+                            int32_t width,
+                            int32_t height,
+                            int32_t stride_bytes) {
+    (void)ctx;
+    if (!buf || width <= 0 || height <= 0 || (size_t)stride_bytes < (size_t)width * 4) return false;
+    wchar_t local[256];
+    int units;
+    wchar_t *wide = wide_text(text_utf8, len, local, &units);
+    if (!wide) return false;
+    int n;
+    HDC dc = text_run(font, wide, units, &n, true);
+    if (!dc) goto done;
+    int w = width, h = height;
+    if (cache.width < w || cache.height < h) {
+        int new_w = max(w, cache.width), new_h = max(h, cache.height);
+        uint32_t *bits;
+        HBITMAP dib = win_bitmap(new_w, new_h, &bits);
+        if (!dib) goto done;
+        if (!SelectObject(dc, dib)) {
+            DeleteObject(dib);
+            goto done;
+        }
+        if (cache.dib) DeleteObject(cache.dib);
+        cache.dib = dib;
+        cache.width = new_w;
+        cache.height = new_h;
+        cache.pixels = bits;
+    }
+    for (int y = 0; y < h; y++) {
+        uint32_t *row = cache.pixels + (size_t)y * cache.width;
+        for (int x = 0; x < w; x++) row[x] = 0xFF000000 | bg_rgb;
+    }
+    RECT clip = { 0, 0, w, h };
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB((fg_rgb >> 16) & 0xff, (fg_rgb >> 8) & 0xff, fg_rgb & 0xff));
+    for (int at = 0, x = 0;;) {
+        if (!ExtTextOutW(dc, x, 0, ETO_CLIPPED, &clip, wide + at, n, NULL)) goto done;
+        if (at + n == units) break;
+        SIZE span;
+        if (!GetTextExtentPoint32W(dc, wide + at, n, &span)) goto done;
+        x += span.cx;
+        if (x >= w) break;
+        at += n;
+        if (!text_run(font, wide + at, units - at, &n, true)) goto done;
+    }
+    GdiFlush();
+    for (int y = 0; y < height; y++) {
+        const uint32_t *src = cache.pixels + (size_t)y * cache.width;
+        uint8_t *dst = buf + (size_t)y * stride_bytes;
+        for (int x = 0; x < width; x++) {
+            const uint32_t px = src[x];
+            dst[x * 4 + 0] = (uint8_t)(px);
+            dst[x * 4 + 1] = (uint8_t)(px >> 8);
+            dst[x * 4 + 2] = (uint8_t)(px >> 16);
+            dst[x * 4 + 3] = (uint8_t)(px >> 24);
+        }
+    }
+    return true;
+done:
+    if (wide != local) free(wide);
+    return false;
 }
 
 void win_ime_end(win_display_slot_t *slot) {

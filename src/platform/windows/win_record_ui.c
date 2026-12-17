@@ -35,6 +35,8 @@ typedef struct {
     bool published;
     HFONT font;
     win_label_t text;
+    uint32_t *tip_pixels;
+    size_t tip_capacity;
     HBRUSH stripe;
     uint32_t *pixels;
     size_t capacity;
@@ -95,6 +97,7 @@ static void win_rec_cleanup(void) {
     }
     if (g_rec.font) DeleteObject(g_rec.font);
     if (g_rec.stripe) DeleteObject(g_rec.stripe);
+    free(g_rec.tip_pixels);
     free(g_rec.pixels);
     g_rec = (win_rec_state_t){0};
 }
@@ -379,12 +382,41 @@ static LRESULT CALLBACK rec_popup_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         InflateRect(&r, -t, -t);
         SetDCBrushColor(dc, dark ? 0x2B2B2B : cd ? 0xF7F7F7 : 0xFFFFFF);
         FillRect(dc, &r, GetStockObject(DC_BRUSH));
-        HGDIOBJ old = SelectObject(dc, g_rec.font);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, dark ? 0xF0F0F0 : 0x1F1F1F);
-        WCHAR digit[] = {(WCHAR)(L'0' + CLAMPI(g_rec.remaining, 1, 9)), 0};
-        DrawTextW(dc, cd ? digit : g_rec.text, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        SelectObject(dc, old);
+        uint32_t bg = dark ? 0x2B2B2B : cd ? 0xF7F7F7 : 0xFFFFFF;
+        /* GDI ClearType fringes against an unknown background on layered
+         * windows. Rasterize against this panel color and blit, like the
+         * preferences text path (issue #140 follow-up). */
+        char utf8[512];
+        const char *text = NULL;
+        size_t len = 0;
+        if (cd) {
+            utf8[0] = (char)('0' + CLAMPI(g_rec.remaining, 1, 9));
+            utf8[1] = 0;
+            text = utf8;
+            len = 1;
+        } else if (g_rec.text[0]) {
+            len = (size_t)win_utf8(g_rec.text, utf8, ARRAYSIZE(utf8)) - 1;
+            text = utf8;
+        }
+        if (text && len) {
+            snip_font_t font = { .pixel_size = (float)(cd ? px(46) : px(12)), .bold = cd };
+            snip_size_t size = win_text_measure(NULL, &font, text, len);
+            int tw = MINI((int)size.width, r.right - r.left);
+            int th = MINI((int)size.height, r.bottom - r.top);
+            size_t needed = (size_t)tw * (size_t)th * 4;
+            if (needed > g_rec.tip_capacity) {
+                free(g_rec.tip_pixels);
+                g_rec.tip_pixels = malloc(needed);
+                g_rec.tip_capacity = g_rec.tip_pixels ? needed : 0;
+            }
+            if (g_rec.tip_pixels && tw > 0 && th > 0 && win_text_rasterize_bgra(NULL, &font, text, len,
+                    bg, dark ? 0xF0F0F0 : 0x1F1F1F, (uint8_t *)g_rec.tip_pixels, tw, th, tw * 4)) {
+                BITMAPINFO bi = {0};
+                bi.bmiHeader = (BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER), tw, -th, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+                SetDIBitsToDevice(dc, (r.left + r.right - tw) / 2, (r.top + r.bottom - th) / 2,
+                    tw, th, 0, 0, 0, th, g_rec.tip_pixels, &bi, DIB_RGB_COLORS);
+            }
+        }
         EndPaint(hwnd, &ps);
         return 0;
     }

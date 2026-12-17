@@ -785,6 +785,48 @@ pub fn render_native_text(
     render_styled_text(dst, platform_opt, x, y, &font, .{}, text, color_rgb, alpha, centered, .{});
 }
 
+// UI labels sit on a flat palette fill: rasterize them through the ClearType
+// BGRA path so GDI hints small strokes like the preferences window instead of
+// falling back to the thin bi-level mask. Scratch is reused on the UI thread.
+var ui_text_buf: [64 * 1024 * 4]u8 = undefined;
+
+pub fn render_ui_text(
+    dst: *const draw.Surface,
+    platform_opt: ?*const types.Platform,
+    x: i32,
+    y: i32,
+    pixel_size: f32,
+    bold: bool,
+    text: []const u8,
+    color_rgb: u32,
+    centered: bool,
+) void {
+    const plat = platform_opt orelse return;
+    const measure_fn = plat.text_measure orelse return;
+    const font = types.Font{ .pixel_size = pixel_size, .bold = bold };
+    const sz = measure_fn(plat.context, &font, text.ptr, text.len);
+    const max_w = @min(sz.width, @max(dst.extent().width(), 1));
+    const max_h = @min(sz.height, @max(dst.extent().height(), 1));
+    if (max_w > 0 and max_h > 0) {
+        const draw_x = if (centered) x - @divTrunc(max_w, 2) else x;
+        const draw_y = if (centered) y - @divTrunc(max_h, 2) else y;
+        const needed: usize = @intCast(max_w * max_h * 4);
+        if (plat.text_rasterize_bgra) |bgra_fn| {
+            if (needed <= ui_text_buf.len) {
+                const bgx = std.math.clamp(draw_x - 1, dst.clip.left, dst.clip.right - 1);
+                const bgy = std.math.clamp(draw_y, dst.clip.top, dst.clip.bottom - 1);
+                const bg_rgb = dst.pixel_ptr(bgx, bgy)[0] & 0x00FFFFFF;
+                const buf: [*]u8 = @ptrCast(&ui_text_buf);
+                if (bgra_fn(plat.context, &font, text.ptr, text.len, bg_rgb, color_rgb, buf, max_w, max_h, max_w * 4)) {
+                    draw.draw_bgra(dst, draw_x, draw_y, buf, max_w, max_h, max_w * 4);
+                    return;
+                }
+            }
+        }
+    }
+    render_native_text(dst, platform_opt, x, y, pixel_size, bold, text, color_rgb, 255, centered);
+}
+
 const TextEffects = struct { shadow: i32 = 0, radius: i32 = 0, color: u32 = 0 };
 
 pub fn render_styled_text(

@@ -392,7 +392,7 @@ pub const SizeEditor = struct {
             if (self.field == i) draw.fill_rect(&surf, r.inflate(-px(4, scale)), pal.sel_bg);
             var buf: [16]u8 = undefined;
             const label = std.fmt.bufPrint(&buf, "{c} {d}", .{ labels[i], n }) catch continue;
-            annotation.render_native_text(&surf, platform, @divTrunc(r.left + r.right, 2), @divTrunc(r.top + r.bottom, 2), 12 * scale, false, label, if (self.field == i) pal.accent_ink else pal.ink, 255, true);
+            annotation.render_ui_text(&surf, platform, @divTrunc(r.left + r.right, 2), @divTrunc(r.top + r.bottom, 2), 12 * scale, false, label, if (self.field == i) pal.accent_ink else pal.ink, true);
         }
         icon(&surf, self.item(4), 18 * scale, .close, pal.ink);
         icon(&surf, self.item(5), 18 * scale, .ok, pal.ok_green);
@@ -938,7 +938,7 @@ pub fn render_popup(pixels: []u32, menu: Popup, state: PropBarState, pal: *const
         } else if (menu.opacity) {
             var buf: [8]u8 = undefined;
             const label = std.fmt.bufPrint(&buf, "{d}%", .{(i + 1) * 10}) catch continue;
-            annotation.render_native_text(&s, platform, @divTrunc(r.left + r.right, 2), @divTrunc(r.top + r.bottom, 2), float(menu.row) * 0.46, false, label, pal.ink, 255, true);
+            annotation.render_ui_text(&s, platform, @divTrunc(r.left + r.right, 2), @divTrunc(r.top + r.bottom, 2), float(menu.row) * 0.46, false, label, pal.ink, true);
         } else {
             const pad = @divTrunc(r.height(), 4);
             variant_preview(&s, box(r.left + pad, r.top, r.width() - 2 * pad, r.height()), state, @intCast(i), pal.ink);
@@ -1090,7 +1090,7 @@ pub fn render_propbar(pixels: []u32, b: *const ToolbarLayout, state: PropBarStat
         if (lens) {
             var buf: [40]u8 = undefined;
             const label = zoom_caption(&buf, state);
-            annotation.render_native_text(&s, platform, @divTrunc(track[1] + r.right, 2), @intFromFloat(y), 12 * scale, false, label, pal.ink, 255, true);
+            annotation.render_ui_text(&s, platform, @divTrunc(track[1] + r.right, 2), @intFromFloat(y), 12 * scale, false, label, pal.ink, true);
         }
     }
     for (0..b.action_count) |i| {
@@ -1279,7 +1279,7 @@ pub fn render_magnifier(
         color_label(&pos_buf, sample_rgb, true)
     else
         std.fmt.bufPrint(&pos_buf, "{d}, {d}", .{ display_point.x, display_point.y }) catch "";
-    annotation.render_native_text(&surf, platform, pad_x, line1_y, 12.0 * scale, false, pos_str, if (picker != null and show_hex) 0x87C8FF else 0xEAEAEA, 255, false);
+    annotation.render_ui_text(&surf, platform, pad_x, line1_y, 12.0 * scale, false, pos_str, if (picker != null and show_hex) 0x87C8FF else 0xEAEAEA, false);
 
     const sw_sz: i32 = @intFromFloat(@round(11.0 * scale));
     const sw_box = Rect{ .left = pad_x, .top = line2_y + 2, .right = pad_x + sw_sz, .bottom = line2_y + 2 + sw_sz };
@@ -1291,7 +1291,7 @@ pub fn render_magnifier(
     @memcpy(col_buf[0..prefix.len], prefix);
     const value = color_label(col_buf[prefix.len..], sample_rgb, picker == null and show_hex);
     const col_str = col_buf[0 .. prefix.len + value.len];
-    annotation.render_native_text(&surf, platform, sw_box.right + @as(i32, @intFromFloat(@round(6.0 * scale))), line2_y, 12.0 * scale, false, col_str, if (picker != null and !show_hex) 0x87C8FF else 0xEAEAEA, 255, false);
+    annotation.render_ui_text(&surf, platform, sw_box.right + @as(i32, @intFromFloat(@round(6.0 * scale))), line2_y, 12.0 * scale, false, col_str, if (picker != null and !show_hex) 0x87C8FF else 0xEAEAEA, false);
     if (picker) |info| {
         var msg: [64]u8 = undefined;
         const l = Locale.from_id(info.lang);
@@ -1300,7 +1300,7 @@ pub fn render_magnifier(
             std.fmt.bufPrint(&msg, "{s}  {s}", .{ copied, info.copied }) catch ""
         else
             l.tr(.click_to_copy_esc_to);
-        annotation.render_native_text(&surf, platform, pad_x, grid_h + px(40, scale), 11.0 * scale, false, hint, 0xDDDDDD, 255, false);
+        annotation.render_ui_text(&surf, platform, pad_x, grid_h + px(40, scale), 11.0 * scale, false, hint, 0xDDDDDD, false);
     }
 
     draw.draw_frame(&surf, full_rect, 1, 0x101010, 255);
@@ -1441,7 +1441,7 @@ pub const LongBar = extern struct {
             // Never paint a long translation over the copy button.
             var caption_surface = s;
             caption_surface.clip.right = status.right - pad;
-            annotation.render_native_text(&caption_surface, platform, px(10, scale), @divTrunc(b.height - px(16, scale), 2), 12 * scale, false, label, if (b.lost) 0xda6044 else pal.ink, 255, false);
+            annotation.render_ui_text(&caption_surface, platform, px(10, scale), @divTrunc(b.height - px(16, scale), 2), 12 * scale, false, label, if (b.lost) 0xda6044 else pal.ink, false);
         }
         return 0;
     }

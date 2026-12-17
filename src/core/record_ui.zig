@@ -192,7 +192,7 @@ pub const Bar = extern struct {
             font.pixel_size *= float(width) / float(size.width);
             size = measure(platform.context, &font, text.ptr, text.len);
         }
-        annotation.render_styled_text(s, platform, x, cy - @divTrunc(size.height, 2), &font, size, text, ink, 255, false, .{});
+        annotation.render_ui_text(s, platform, x, cy - @divTrunc(size.height, 2), font.pixel_size, false, text, ink, false);
         return x + size.width;
     }
 
@@ -347,7 +347,7 @@ pub const Bar = extern struct {
                 .timer => std.fmt.bufPrint(&buf, "{d}s", .{b.countdown}) catch "",
                 else => unreachable,
             };
-            annotation.render_native_text(&s, platform, cx, cy, 12 * scale, false, txt, ink, 255, true);
+            annotation.render_ui_text(&s, platform, cx, cy, 12 * scale, false, txt, ink, true);
         }
         return width;
     }

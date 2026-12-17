@@ -2645,10 +2645,7 @@ pub const OverlaySession = struct {
 
     // Ctrl grows the near edge. Ctrl+Shift pulls the opposite edge inward.
     fn nudge_active(self: *OverlaySession, dx: i32, dy: i32, ctrl: bool, shift: bool) void {
-        if (self.phase == .choosing or self.phase == .dragging_select) {
-            if (self.platform.nudge_cursor) |move| move(self.platform.context, self.active_display, dx, dy);
-            return;
-        }
+        // Never move the user's hardware cursor from keyboard nudges.
         if (self.phase != .editing) return;
         if (self.picked_anno) |idx| {
             const a = self.edit_layer(idx) orelse return;

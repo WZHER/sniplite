@@ -276,6 +276,28 @@ done:
     return out;
 }
 
+/* Hinted native-size text has thin antialiased edges, which read lighter than
+ * the old supersampled glyphs. Push partial coverage toward full ink while
+ * leaving solid pixels and the foreground colour untouched. */
+static uint8_t boost_coverage(int coverage) {
+    if (coverage <= 0) return 0;
+    if (coverage >= 255) return 255;
+    return (uint8_t)(coverage + (coverage * (255 - coverage) + 255) / 510);
+}
+
+static uint8_t boost_channel(int value, int bg, int fg) {
+    int span = fg - bg;
+    if (!span) return (uint8_t)value;
+    int delta = value - bg;
+    int coverage = (delta * 255) / span;
+    if (coverage <= 0 || coverage >= 255) return (uint8_t)value;
+    int boosted = boost_coverage(coverage);
+    int mixed = bg + (span * boosted) / 255;
+    if (mixed < 0) mixed = 0;
+    if (mixed > 255) mixed = 255;
+    return (uint8_t)mixed;
+}
+
 /* Rasterize white antialiased GDI text on black into an 8-bit alpha mask. */
 void win_text_rasterize(void *ctx,
                         const snip_font_t *font,
@@ -333,7 +355,7 @@ void win_text_rasterize(void *ctx,
         uint8_t *dst = alpha_buf + (size_t)y * (size_t)stride_bytes;
         const uint32_t *src = cache.pixels + (size_t)y * k * cache.width;
         if (k == 1) {
-            for (int32_t x = 0; x < width; x++) dst[x] = (uint8_t)src[x];
+            for (int32_t x = 0; x < width; x++) dst[x] = boost_coverage((int)src[x]);
             continue;
         }
         for (int32_t x = 0; x < width; ++x, src += 3) {
@@ -408,14 +430,16 @@ bool win_text_rasterize_bgra(void *ctx,
         if (!text_run(font, wide + at, units - at, &n, true)) goto done;
     }
     GdiFlush();
+    int bg_b = bg_rgb & 0xff, bg_g = (bg_rgb >> 8) & 0xff, bg_r = (bg_rgb >> 16) & 0xff;
+    int fg_b = fg_rgb & 0xff, fg_g = (fg_rgb >> 8) & 0xff, fg_r = (fg_rgb >> 16) & 0xff;
     for (int y = 0; y < height; y++) {
         const uint32_t *src = cache.pixels + (size_t)y * cache.width;
         uint8_t *dst = buf + (size_t)y * stride_bytes;
         for (int x = 0; x < width; x++) {
             const uint32_t px = src[x];
-            dst[x * 4 + 0] = (uint8_t)(px);
-            dst[x * 4 + 1] = (uint8_t)(px >> 8);
-            dst[x * 4 + 2] = (uint8_t)(px >> 16);
+            dst[x * 4 + 0] = boost_channel(px & 0xff, bg_b, fg_b);
+            dst[x * 4 + 1] = boost_channel((px >> 8) & 0xff, bg_g, fg_g);
+            dst[x * 4 + 2] = boost_channel((px >> 16) & 0xff, bg_r, fg_r);
             dst[x * 4 + 3] = (uint8_t)(px >> 24);
         }
     }

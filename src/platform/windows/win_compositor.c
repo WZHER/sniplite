@@ -392,7 +392,7 @@ static INT_PTR CALLBACK leave_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetWindowLongPtrW(hwnd, DWLP_USER, lp);
         DwmSetWindowAttribute(hwnd, 20, &p->dark, sizeof(p->dark));
         p->font = CreateFontW(-MulDiv(14, GetDpiForWindow(hwnd), 96), 0, 0, 0, FW_NORMAL, 0, 0, 0,
-                              DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, DEFAULT_PITCH, win_ui_face());
+                              DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, DEFAULT_PITCH, win_ui_face());
         for (HWND child = GetWindow(hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
             if (p->font) SendMessageW(child, WM_SETFONT, (WPARAM)p->font, FALSE);
             if (p->dark) SetWindowTheme(child, L"DarkMode_Explorer", NULL);

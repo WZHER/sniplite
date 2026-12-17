@@ -336,7 +336,8 @@ void win_text_rasterize(void *ctx,
     }
 
     RECT clip = { 0, 0, w, h };
-    SetBkColor(dc, RGB(0, 0, 0));
+    SetBkColor(dc, k == 1 ? RGB(128, 128, 128) : RGB(0, 0, 0));
+    SetTextColor(dc, RGB(255, 255, 255));
     /* GDI accepts at most 8192 UTF-16 units per call. Never read the
      * previous line out of the shared bitmap after a failed draw. */
     for (int at = 0, x = k;;) {
@@ -347,7 +348,7 @@ void win_text_rasterize(void *ctx,
         x += span.cx;
         if (x >= w) break;
         at += n;
-        if (!text_run(font, wide + at, units - at, &n, false)) goto done;
+        if (!text_run(font, wide + at, units - at, &n, k == 1)) goto done;
     }
     GdiFlush();
 
@@ -355,7 +356,18 @@ void win_text_rasterize(void *ctx,
         uint8_t *dst = alpha_buf + (size_t)y * (size_t)stride_bytes;
         const uint32_t *src = cache.pixels + (size_t)y * k * cache.width;
         if (k == 1) {
-            for (int32_t x = 0; x < width; x++) dst[x] = boost_coverage((int)src[x]);
+            /* Text over arbitrary image content cannot pre-fill the real
+             * background. Rendering ClearType against mid-gray and deriving
+             * luminance coverage keeps subpixel-shaped edges (sharper stems
+             * than plain grayscale AA) while staying a plain alpha mask. */
+            for (int32_t x = 0; x < width; x++) {
+                const uint32_t px = src[x];
+                int lum = ((px & 0xff) + ((px >> 8) & 0xff) + ((px >> 16) & 0xff)) / 3;
+                int coverage = (lum - 128) * 255 / 127;
+                if (coverage < 0) coverage = 0;
+                if (coverage > 255) coverage = 255;
+                dst[x] = boost_coverage(coverage);
+            }
             continue;
         }
         for (int32_t x = 0; x < width; ++x, src += 3) {

@@ -1766,16 +1766,16 @@ pub const OverlaySession = struct {
         if (!self.pin_edit) {
             const h = hit_handle(self.selection, local.x, local.y, radius, false);
             if (h != .none) return .{ .resize = h };
-            if (self.active_tool == .none) {
-                const edge: u32 = @intFromFloat(@round(4 * scale));
-                if (local.y >= self.selection.top and local.y < self.selection.bottom) {
-                    if (@abs(local.x - self.selection.left) <= edge) return .{ .resize = .left };
-                    if (@abs(local.x - self.selection.right) <= edge) return .{ .resize = .right };
-                }
-                if (local.x >= self.selection.left and local.x < self.selection.right) {
-                    if (@abs(local.y - self.selection.top) <= edge) return .{ .resize = .top };
-                    if (@abs(local.y - self.selection.bottom) <= edge) return .{ .resize = .bottom };
-                }
+            // The selection border resizes regardless of the active tool, same
+            // as its handles; a preselected remembered tool must not block it.
+            const edge: u32 = @intFromFloat(@round(4 * scale));
+            if (local.y >= self.selection.top and local.y < self.selection.bottom) {
+                if (@abs(local.x - self.selection.left) <= edge) return .{ .resize = .left };
+                if (@abs(local.x - self.selection.right) <= edge) return .{ .resize = .right };
+            }
+            if (local.x >= self.selection.left and local.x < self.selection.right) {
+                if (@abs(local.y - self.selection.top) <= edge) return .{ .resize = .top };
+                if (@abs(local.y - self.selection.bottom) <= edge) return .{ .resize = .bottom };
             }
             if (!inside) {
                 const label = self.rotation.map(self.badge_rect, p, true);

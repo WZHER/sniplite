@@ -398,18 +398,6 @@ pub const Platform = extern struct {
         height: i32,
         stride_bytes: i32,
     ) callconv(.c) void = null,
-    text_rasterize_bgra: ?*const fn (
-        ctx: ?*anyopaque,
-        font: *const Font,
-        text_utf8: [*]const u8,
-        text_len: usize,
-        bg_rgb: u32,
-        fg_rgb: u32,
-        buf: [*]u8,
-        width: i32,
-        height: i32,
-        stride_bytes: i32,
-    ) callconv(.c) bool = null,
     ime_set_caret: ?*const fn (ctx: ?*anyopaque, display_index: i32, caret_rect: Rect) callconv(.c) void = null,
 
     clipboard_write_image: ?*const fn (

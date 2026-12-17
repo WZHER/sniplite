@@ -214,16 +214,6 @@ void win_text_rasterize(void *ctx,
                         int32_t width,
                         int32_t height,
                         int32_t stride_bytes);
-bool win_text_rasterize_bgra(void *ctx,
-                             const snip_font_t *font,
-                             const char *text_utf8,
-                             size_t len,
-                             uint32_t bg_rgb,
-                             uint32_t fg_rgb,
-                             uint8_t *buf,
-                             int32_t width,
-                             int32_t height,
-                             int32_t stride_bytes);
 void win_ime_set_caret(void *ctx, int32_t display_index, snip_rect_t caret_rect);
 void win_ime_end(win_display_slot_t *slot);
 void win_list_fonts(void (*add)(void *, const char *), void *user);

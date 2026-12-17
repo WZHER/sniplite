@@ -893,41 +893,6 @@ pub fn draw_alpha_mask(
     }
 }
 
-// Blit an opaque BGRA buffer (e.g. ClearType text rendered by GDI) onto the surface.
-pub fn draw_bgra(
-    surf: *const Surface,
-    x: i32,
-    y: i32,
-    buf: [*]const u8,
-    width: i32,
-    height: i32,
-    stride_bytes: i32,
-) void {
-    const area = (Rect{ .left = x, .top = y, .right = x + width, .bottom = y + height }).intersect(surf.clip);
-    if (area.is_empty()) return;
-
-    const span_w: usize = @intCast(area.right - area.left);
-    const src_x_off: usize = @intCast(area.left - x);
-    const stride_u: usize = @intCast(stride_bytes);
-
-    var row: i32 = area.top;
-    while (row < area.bottom) : (row += 1) {
-        const src_y: usize = @intCast(row - y);
-        const src = buf + src_y * stride_u + src_x_off * 4;
-        const dst = surf.pixel_ptr(area.left, row);
-        var i: usize = 0;
-        while (i < span_w) : (i += 1) {
-            // GDI ClearType output is fully opaque (background pre-filled).
-            // Memory layout is BGRA, matching color_to_bgra's u32 packing.
-            const b = src[i * 4];
-            const g = src[i * 4 + 1];
-            const r = src[i * 4 + 2];
-            const rgb: u32 = (@as(u32, r) << 16) | (@as(u32, g) << 8) | @as(u32, b);
-            dst[i] = 0xFF000000 | rgb;
-        }
-    }
-}
-
 // Expand a glyph mask by a disk, taking the maximum coverage instead of
 // repeatedly compositing edges. Only one clipped scanline needs scratch space.
 pub fn draw_text_outline(dst: *const Surface, x: i32, y: i32, mask: [*]const u8, width: i32, height: i32, radius: i32, rgb: u32, alpha: u8) void {

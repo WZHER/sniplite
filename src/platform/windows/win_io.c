@@ -777,19 +777,39 @@ static bool draw_pin(win_pin_data_t *p, HDC dst, RECT r, bool coarse) {
     if (*p->badge) {
         int pad = MulDiv(6, GetDpiForWindow(p->hwnd), 96);
         HFONT font = CreateFontW(-2 * pad, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
-                                0, 0, ANTIALIASED_QUALITY, DEFAULT_PITCH, win_ui_face());
-        HGDIOBJ old = font ? SelectObject(dst, font) : NULL;
-        SIZE sz = {0};
-        GetTextExtentPoint32W(dst, p->badge, lstrlenW(p->badge), &sz);
-        RECT label = {max(0, r.left), max(0, r.top), 0, 0};
-        label.right = min(r.right, label.left + sz.cx + pad * 2);
-        label.bottom = min(r.bottom, label.top + sz.cy + pad);
-        SetDCBrushColor(dst, RGB(32, 32, 32));
-        FillRect(dst, &label, brush);
-        SetBkMode(dst, TRANSPARENT);
-        SetTextColor(dst, RGB(255, 255, 255));
-        DrawTextW(dst, p->badge, -1, &label, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        if (old) SelectObject(dst, old);
+                                0, 0, CLEARTYPE_QUALITY, DEFAULT_PITCH, win_ui_face());
+        HDC src = CreateCompatibleDC(dst);
+        if (src) {
+            HGDIOBJ old = SelectObject(src, font);
+            SIZE sz = {0};
+            GetTextExtentPoint32W(src, p->badge, lstrlenW(p->badge), &sz);
+            int tw = sz.cx + 2 * pad, th = sz.cy + pad;
+            RECT label = {max(0, r.left), max(0, r.top), 0, 0};
+            label.right = min(r.right, label.left + tw);
+            label.bottom = min(r.bottom, label.top + th);
+            BITMAPINFO bi = {0};
+            bi.bmiHeader = (BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER), tw, -th, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+            uint32_t *pixels = NULL;
+            HBITMAP dib = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
+            if (dib && pixels) {
+                SelectObject(src, dib);
+                // ClearType fringes against unknown backgrounds on layered
+                // windows; pre-fill the known badge background like the
+                // recording popup (0015) and the preferences text path.
+                PatBlt(src, 0, 0, tw, th, WHITENESS);
+                SetBkMode(src, OPAQUE);
+                SetBkColor(src, RGB(32, 32, 32));
+                SetTextColor(src, RGB(255, 255, 255));
+                DrawTextW(src, p->badge, -1, &(RECT){0, 0, tw, th},
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                GdiFlush();
+                SetDIBitsToDevice(dst, label.left, label.top, tw, th, 0, 0, 0, th,
+                                  pixels, &bi, DIB_RGB_COLORS);
+            }
+            if (dib) DeleteObject(dib);
+            SelectObject(src, old);
+            DeleteDC(src);
+        }
         if (font) DeleteObject(font);
     }
     return true;

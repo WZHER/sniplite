@@ -865,7 +865,7 @@ fn command_row(id: ToolbarButtonId, cfg: *const config.Config, host: *const type
         width += sz.width;
         if (surface_opt) |s| {
             const x = if (i == 0) r.left + h else r.right - @divTrunc(h, 3) - sz.width;
-            annotation.render_styled_text(s, host, x, r.top + @divTrunc(h - sz.height, 2), &font, sz, text, ink, if (i == 0) 255 else 200, false, .{});
+            annotation.render_ui_text_alpha(s, host, x, r.top + @divTrunc(h - sz.height, 2), font.pixel_size, font.bold, text, ink, if (i == 0) 255 else 200, false);
         }
     }
     return width;
@@ -915,7 +915,7 @@ noinline fn family_label(s: *const draw.Surface, host: *const types.Platform, r:
     }
     var line = s.*;
     line.clip = r;
-    annotation.render_styled_text(&line, host, r.left, r.top + @divTrunc(r.height() - sz.height, 2), &font, sz, text, ink, 255, false, .{});
+    annotation.render_ui_text_alpha(&line, host, r.left, r.top + @divTrunc(r.height() - sz.height, 2), font.pixel_size, font.bold, text, ink, 255, false);
 }
 
 pub fn render_popup(pixels: []u32, menu: Popup, state: PropBarState, pal: *const UiPalette, platform: ?*const types.Platform, cfg: *const config.Config) void {
@@ -1158,7 +1158,6 @@ pub fn render_tooltip(
     box_h: i32,
     label: []const u8,
     font: *const types.Font,
-    measured: types.Size,
     pal: *const UiPalette,
     platform: ?*const types.Platform,
 ) void {
@@ -1169,18 +1168,17 @@ pub fn render_tooltip(
 
     draw.fill_rect(&surf, full, pal.tip_bg);
     draw.draw_frame(&surf, full, 1, pal.tip_edge, 255);
-    annotation.render_styled_text(
+    annotation.render_ui_text_alpha(
         &surf,
         platform,
         @divTrunc(box_w, 2),
         @divTrunc(box_h, 2),
-        font,
-        measured,
+        font.pixel_size,
+        font.bold,
         label,
         pal.tip_ink,
         255,
         true,
-        .{},
     );
 }
 
@@ -1339,7 +1337,7 @@ pub fn render_size_badge(pixels_buf: []u32, box_w: i32, box_h: i32, sel_w: i32, 
     draw.fill_rect_alpha(&surf, full, 0x101010, 225);
     var buf: [52]u8 = undefined;
     const text = badge_text(&buf, sel_w, sel_h, angle);
-    annotation.render_native_text(&surf, platform, @divTrunc(box_w, 2), @divTrunc(box_h, 2), 12 * scale, false, text, 0xffffff, 255, true);
+    annotation.render_ui_text_alpha(&surf, platform, @divTrunc(box_w, 2), @divTrunc(box_h, 2), 12 * scale, false, text, 0xffffff, 255, true);
 }
 
 // Map toolbar button IDs to annotation ToolKind.

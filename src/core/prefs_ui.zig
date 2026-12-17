@@ -1484,7 +1484,7 @@ fn draw_text_aligned(
             const bg_rgb = surf.pixel_ptr(bgx, bgy)[0] & 0x00FFFFFF;
             const ct_stride = max_w * 4;
             if (bgra_fn(platform.context, font, label.ptr, label.len, bg_rgb, color_rgb, ct_buf, max_w, max_h, ct_stride)) {
-                draw.draw_bgra(surf, tx, ty, ct_buf, max_w, max_h, ct_stride);
+                draw.draw_bgra_alpha(surf, tx, ty, ct_buf, max_w, max_h, ct_stride, 255);
                 return;
             }
         }

@@ -928,6 +928,46 @@ pub fn draw_bgra(
     }
 }
 
+// Blit an opaque BGRA buffer (e.g. ClearType text) at a global alpha.
+pub fn draw_bgra_alpha(
+    surf: *const Surface,
+    x: i32,
+    y: i32,
+    buf: [*]const u8,
+    width: i32,
+    height: i32,
+    stride_bytes: i32,
+    alpha: u8,
+) void {
+    if (alpha == 255) return draw_bgra(surf, x, y, buf, width, height, stride_bytes);
+    const area = (Rect{ .left = x, .top = y, .right = x + width, .bottom = y + height }).intersect(surf.clip);
+    if (area.is_empty() or alpha == 0) return;
+    const span_w: usize = @intCast(area.right - area.left);
+    const src_x_off: usize = @intCast(area.left - x);
+    const stride_u: usize = @intCast(stride_bytes);
+    const a: u32 = alpha;
+    const inv: u32 = 255 - a;
+    var row: i32 = area.top;
+    while (row < area.bottom) : (row += 1) {
+        const src_y: usize = @intCast(row - y);
+        const src = buf + src_y * stride_u + src_x_off * 4;
+        const dst = surf.pixel_ptr(area.left, row);
+        var i: usize = 0;
+        while (i < span_w) : (i += 1) {
+            const d = dst[i];
+            const sb = src[i * 4];
+            const sg = src[i * 4 + 1];
+            const sr = src[i * 4 + 2];
+            const sa = src[i * 4 + 3];
+            const ob = (@as(u32, sb) * a + (d & 0xFF) * inv + 127) / 255;
+            const og = (@as(u32, sg) * a + ((d >> 8) & 0xFF) * inv + 127) / 255;
+            const or_ = (@as(u32, sr) * a + ((d >> 16) & 0xFF) * inv + 127) / 255;
+            const oa = (@as(u32, sa) * a + ((d >> 24) & 0xFF) * inv + 127) / 255;
+            dst[i] = (oa << 24) | (or_ << 16) | (og << 8) | ob;
+        }
+    }
+}
+
 // Expand a glyph mask by a disk, taking the maximum coverage instead of
 // repeatedly compositing edges. Only one clipped scanline needs scratch space.
 pub fn draw_text_outline(dst: *const Surface, x: i32, y: i32, mask: [*]const u8, width: i32, height: i32, radius: i32, rgb: u32, alpha: u8) void {

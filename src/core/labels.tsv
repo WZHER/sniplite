@@ -157,6 +157,7 @@ load_existing_settings_or_copy	Use the folder's existing sniplite.ini, or copy y
 open_config_folder	Open folder	打开所在文件夹	開啟資料夾	フォルダーを開く	폴더 열기	Ouvrir le dossier	Ordner öffnen	Abrir carpeta
 open_config_file	Open configuration file	打开配置文件	開啟設定檔	設定ファイルを開く	설정 파일 열기	Ouvrir le fichier INI	INI-Datei öffnen	Abrir archivo INI
 also_save_to_file_when	Save a file when copying or pinning	复制或贴图时同时保存	複製或貼圖時同時儲存	コピーやピン留め時にも保存する	복사하거나 고정할 때 파일로도 저장	Enregistrer aussi lors de la copie ou de l'épinglage	Beim Kopieren oder Anheften auch speichern	Guardar también al copiar o fijar
+save_without_dialog	Save without dialog	保存时不弹对话框	儲存時不彈對話框	ダイアログを表示せずに保存	대화 상자 없이 저장	Enregistrer sans dialogue	Ohne Dialog speichern	Guardar sin diálogo
 hdr_output_mode	HDR output mode	HDR 输出模式	HDR輸出模式	HDR 出力モード	HDR 출력 모드	Sortie HDR	HDR-Ausgabemodus	Salida HDR
 file_name	Saving	保存	儲存	保存	저장	Enregistrement	Speichern	Guardado
 file_naming	File name format	文件名格式	檔案名稱格式	ファイル名の形式	파일 이름 형식	Format du nom	Dateinamenformat	Formato del nombre

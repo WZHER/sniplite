@@ -42,6 +42,7 @@ const Key = enum(u8) {
     open_capture,
     save_dir,
     also_save,
+    save_quiet,
     double_click_copy,
     file_name,
     app_name,
@@ -92,7 +93,7 @@ const Key = enum(u8) {
 };
 const flags = [_]struct { Key, Text }{
     .{ .tray, "show_tray_icon" },                   .{ .autostart, "autostart" },                      .{ .auto_update, "auto_update" },
-    .{ .open_capture, "open_capture_on_launch" },   .{ .also_save, "also_save_on_copy" },              .{ .double_click_copy, "auto_copy_on_double_click" },
+    .{ .open_capture, "open_capture_on_launch" },   .{ .also_save, "also_save_on_copy" },              .{ .save_quiet, "save_quiet" },        .{ .double_click_copy, "auto_copy_on_double_click" },
     .{ .app_name, "app_name_prefix" },              .{ .remember_tools, "remember_tools" },
     .{ .hdr_output, "hdr_output" },                 .{ .pin_top, "pin_always_on_top" },                .{ .pin_text, "pin_text_enabled" },
     .{ .pin_borderless, "pin_borderless" },

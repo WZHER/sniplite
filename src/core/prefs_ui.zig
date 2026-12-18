@@ -79,6 +79,7 @@ const WidgetId = enum(u16) {
     choose_config_dir = 107,
     // Capture
     also_save = 200,
+    save_quiet = 205,
     name_rule = 201,
     app_name = 202,
     exit_ask = 203,
@@ -357,6 +358,7 @@ pub const PrefsUi = struct {
                 // PG_CAPTURE
                 self.add_path(x0, &y, pane_w, row_h, gap, scale, .choose_save_dir, cfg.output_dir(false), locale);
                 self.add_check(x0, &y, pane_w, row_h, gap, .also_save, locale.tr(.also_save_to_file_when), cfg.also_save_on_copy);
+                self.add_check(x0, &y, pane_w, row_h, gap, .save_quiet, locale.tr(.save_without_dialog), cfg.save_quiet);
                 self.add_combo(x0, &y, split, field_w, row_h, gap, .image_format, std.mem.span(i18n.text(cfg.active_language(), .pref_image_format)), &image_opts, @intFromBool(cfg.default_format == .jpeg));
                 self.add_combo(x0, &y, split, field_w, row_h, gap, .hdr_output, locale.tr(.hdr_output_mode), &output_opts, @intFromBool(cfg.hdr_output));
                 y += dip(scale, 12);
@@ -1082,6 +1084,7 @@ pub const PrefsUi = struct {
             .upd_auto => cfg.auto_update = !cfg.auto_update,
             .open_capture => cfg.open_capture_on_launch = !cfg.open_capture_on_launch,
             .also_save => cfg.also_save_on_copy = !cfg.also_save_on_copy,
+            .save_quiet => cfg.save_quiet = !cfg.save_quiet,
             .app_name => cfg.app_name_prefix = !cfg.app_name_prefix,
             .remember_tools => cfg.remember_tools = !cfg.remember_tools,
             .uniform_arrow => cfg.uniform_arrow = !cfg.uniform_arrow,

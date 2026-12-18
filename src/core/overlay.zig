@@ -2632,7 +2632,9 @@ pub const OverlaySession = struct {
                 }
             },
             .action_pin => self.finish_pin(),
-            .action_save => self.finish_save(),
+            .action_save => {
+                if (self.cfg.save_quiet) _ = self.finish_quick_save() else self.finish_save();
+            },
             .action_ocr => self.finish_ocr(false),
             .action_ocr_copy => self.finish_ocr(true),
             .action_rec => self.finish_record(self.cfg.rec_format == .gif),

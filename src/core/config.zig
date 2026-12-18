@@ -294,6 +294,7 @@ pub const Config = struct {
 
     // Capture
     also_save_on_copy: bool = false,
+    save_quiet: bool = false, // Save button writes to save_dir without a dialog.
     auto_copy_on_double_click: bool = true,
     file_name_rule: i32 = 0,
     app_name_prefix: bool = false,
@@ -446,6 +447,7 @@ pub const Config = struct {
             1 => {
                 _ = self.set_dir(false, "");
                 self.also_save_on_copy = def.also_save_on_copy;
+                self.save_quiet = def.save_quiet;
                 self.auto_copy_on_double_click = def.auto_copy_on_double_click;
                 self.file_name_rule = def.file_name_rule;
                 self.app_name_prefix = def.app_name_prefix;

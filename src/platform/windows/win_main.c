@@ -16,6 +16,7 @@
 
 #define WM_TRAY_ICON (WM_APP + 10)
 #define WM_MANUAL_LAUNCH (WM_APP + 11)
+#define WM_CLIP_HISTORY (WM_APP + 12)
 #define TIMER_UPDATE 34
 #define TIMER_HOTKEY_RETRY 35
 #define TIMER_HOTKEY_FOCUS 36
@@ -628,6 +629,11 @@ static LRESULT CALLBACK daemon_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         return 0;
     }
     if (msg == WM_CLIPBOARDUPDATE) {
+        // Never open the clipboard from this notification; defer it.
+        PostMessage(hwnd, WM_CLIP_HISTORY, 0, 0);
+        return 0;
+    }
+    if (msg == WM_CLIP_HISTORY) {
         win_clip_record();
         return 0;
     }

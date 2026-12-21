@@ -2006,6 +2006,9 @@ pub const OverlaySession = struct {
                 if (hit == .resize) {
                     self.active_handle = hit.resize;
                     self.phase = .resizing_select;
+                    self.dirty_layers = true;
+                    self.dirty_magnifier = true;
+                    self.dirty_badge = true;
                 } else {
                     if (self.pin_edit) self.pin_before_drag = self.pin_offset;
                     self.phase = .moving_select;
@@ -3271,7 +3274,8 @@ pub const OverlaySession = struct {
             set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .frame_left), .{ .left = sel.left - bw, .top = sel.top, .right = sel.left, .bottom = sel.bottom }, 255, has_sel and !rotated);
             set_box(self.platform.context, layer_get(self.platform.context, disp_idx, .frame_right), .{ .left = sel.right, .top = sel.top, .right = sel.right + bw, .bottom = sel.bottom }, 255, has_sel and !rotated);
 
-            const show_tb = (self.phase == .editing or self.phase == .drawing_anno or self.phase == .moving_anno or self.phase == .grabbing_endpoint);
+            // Sampling must also expose the pixels underneath both bars.
+            const show_tb = !self.sampling_color and (self.phase == .editing or self.phase == .drawing_anno or self.phase == .moving_anno or self.phase == .grabbing_endpoint);
             const show_props = show_tb and (self.active_tool != .none or self.picked_anno != null);
             const previous_bar = self.tb_layout.bar_rect;
             if (show_tb) self.tb_layout = toolbar.ToolbarLayout.compute(sel, self.control_bounds(), s, show_props, pstate, self.bar_position);
@@ -3501,7 +3505,8 @@ pub const OverlaySession = struct {
         }
 
         // 5. Magnifier (avoiding toolbar & screen edge collisions — fixes Issue #103).
-        const show_mag = self.size_editor == null and (self.phase == .choosing or self.phase == .dragging_select or self.sampling_color);
+        const show_mag = self.size_editor == null and (self.phase == .choosing or self.phase == .dragging_select or
+            self.phase == .resizing_select or self.sampling_color);
         const mag_layer = layer_get(self.platform.context, disp_idx, .magnifier);
         if (show_mag and self.dirty_magnifier) {
             const cell: i32 = @max(@as(i32, @intFromFloat(@round((if (self.color_pick_only) @as(f32, 6) else 5) * s))), 3);

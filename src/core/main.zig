@@ -522,8 +522,8 @@ pub export fn snip_core_pin_transform(dst: ?[*]u32, src: ?[*]const u32, w: i32, 
     return true;
 }
 
-pub export fn snip_core_pin_zoom(current: f32, steps: i32, longest: i32) callconv(.c) f32 {
-    return pin.zoom(current, steps, longest);
+pub export fn snip_core_pin_zoom(current: f32, steps: i32, longest: i32, initial_fit: f32) callconv(.c) f32 {
+    return pin.zoom(current, steps, longest, initial_fit);
 }
 
 // The two common pin actions reuse editor shortcuts, including disabled keys.

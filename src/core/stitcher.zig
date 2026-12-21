@@ -319,11 +319,63 @@ pub const Stitcher = struct {
         return changed;
     }
 
-    fn hash_slot(self: *const Stitcher, strip: usize, key: u32) *HashSlot {
-        const mask = self.table.len - 1;
+    fn hash_slot(table: []HashSlot, strip: usize, key: u32) *HashSlot {
+        const mask = table.len - 1;
         var i = (@as(usize, key) ^ (strip *% 0x9E3779B9)) & mask;
-        while (self.table[i].count != 0 and self.table[i].key != key) i = (i + 1) & mask;
-        return &self.table[i];
+        while (table[i].count != 0 and table[i].key != key) i = (i + 1) & mask;
+        return &table[i];
+    }
+
+    // Solid cells may repeat every strip for dozens of rows. Index their
+    // boundaries once, reusing the existing row hashes and vote buffers.
+    fn boundary(hashes: []const u32, y: usize) ?u32 {
+        const start = (y - 1) * STRIP_COUNT;
+        const pair = hashes[start..][0 .. STRIP_COUNT * 2];
+        if (std.mem.eql(u32, pair[0..STRIP_COUNT], pair[STRIP_COUNT..])) return null;
+        var key: u32 = 0;
+        for (pair) |value| key = (key ^ value) *% 16777619;
+        return key;
+    }
+
+    fn match_boundaries(self: *Stitcher, top: usize, bottom: usize) ?i32 {
+        var len: usize = 32;
+        while (len < self.height * 2) len *= 2;
+        const table = self.table[0..len];
+        @memset(table, .{});
+        @memset(self.votes, 0);
+        for (top + 1..self.height - bottom) |y| {
+            const key = boundary(self.prev_hashes, y) orelse continue;
+            const slot = hash_slot(table, 0, key);
+            slot.key = key;
+            if (slot.count < slot.rows.len) slot.rows[slot.count] = @intCast(y);
+            slot.count += 1;
+        }
+        var peak: u32 = 0;
+        for (top + 1..self.height - bottom) |y| {
+            const key = boundary(self.frame_hashes, y) orelse continue;
+            if (key == boundary(self.prev_hashes, y)) continue;
+            const slot = hash_slot(table, 0, key);
+            if (slot.count > slot.rows.len) continue;
+            for (slot.rows[0..slot.count]) |prev| {
+                const count = &self.votes[self.height - y + @as(usize, @intCast(prev))];
+                count.* += 1;
+                peak = @max(peak, count.*);
+            }
+        }
+        // Repeated labels often produce two plausible shifts. Keep only
+        // a unique verified overlap and bound the work on periodic patterns.
+        var candidate: ?i32 = null;
+        var checked: usize = 0;
+        for (self.votes, 0..) |count, i| {
+            if (count < 4 or count * 2 < peak) continue;
+            if (checked == 6) return null;
+            checked += 1;
+            const delta = @as(i32, @intCast(i)) - @as(i32, @intCast(self.height));
+            if (!self.aligned(delta, top, bottom)) continue;
+            if (candidate != null) return null;
+            candidate = delta;
+        }
+        return candidate;
     }
 
     // Feed a new captured frame into the stitcher; returns true if matched and merged.
@@ -353,11 +405,62 @@ pub const Stitcher = struct {
             std.mem.swap([]u32, &self.prev_hashes, &self.frame_hashes);
             return true;
         }
-        if (unchanged * 100 >= total_strips * 98) {
+        if (total_strips - unchanged < 4) {
             self.lost = false;
             return false;
         }
 
+        const top = self.fixed_rows(false, self.height);
+        const bottom = self.fixed_rows(true, self.height - top);
+        const moving = self.height - top - bottom;
+        const sparse = unchanged * 100 >= total_strips * 98;
+        const small = moving <= 256;
+        if (!small and !sparse) {
+            if (self.match_strips()) |delta| return self.merge_frame(frame, stride_pixels, delta, top, bottom);
+        }
+        if (self.match_boundaries(top, bottom)) |delta| return self.merge_frame(frame, stride_pixels, delta, top, bottom);
+        if (small and !sparse) {
+            if (self.match_strips()) |delta| {
+                if (self.aligned(delta, top, bottom))
+                    return self.merge_frame(frame, stride_pixels, delta, top, bottom);
+            }
+        }
+        self.lost = !sparse;
+        return false;
+    }
+
+    // On a short selection a repeated label can outvote a single changing
+    // digit. Verify the overlap between the fixed bands before extending it.
+    fn aligned(self: *const Stitcher, delta: i32, top: usize, bottom: usize) bool {
+        const n = self.height - top - bottom;
+        const shift = @abs(delta);
+        if (shift >= n) return false;
+        const a = top + if (delta < 0) shift else 0;
+        const b = top + if (delta < 0) 0 else shift;
+        // A scroll thumb at the edge moves independently of the document.
+        // Only one outer strip can disagree, and it cannot provide evidence.
+        var left: usize = 0;
+        var right: usize = STRIP_COUNT;
+        for (0..n - shift) |i| {
+            const after = self.frame_hashes[(a + i) * STRIP_COUNT ..][0..STRIP_COUNT];
+            const before = self.prev_hashes[(b + i) * STRIP_COUNT ..][0..STRIP_COUNT];
+            if (std.mem.eql(u32, after[left..right], before[left..right])) continue;
+            if (left != 0 or right != STRIP_COUNT) return false;
+            if (after[0] != before[0]) left = 1 else right -= 1;
+            if (!std.mem.eql(u32, after[left..right], before[left..right])) return false;
+        }
+        var matches: usize = 0;
+        for (a + 1..a + n - shift) |i| {
+            const prev = self.frame_hashes[(i - 1) * STRIP_COUNT ..][left..right];
+            const row = self.frame_hashes[i * STRIP_COUNT ..][left..right];
+            if (std.mem.eql(u32, prev, row)) continue;
+            matches += 1;
+            if (matches == 4) return true;
+        }
+        return false;
+    }
+
+    fn match_strips(self: *Stitcher) ?i32 {
         // Index canvas rows near last_pos in the open-addressed hash table.
         @memset(self.table, .{});
         const h_i32: i32 = @intCast(self.height);
@@ -370,7 +473,7 @@ pub const Stitcher = struct {
             const row_h = self.canvas_hashes[phys * STRIP_COUNT ..];
             for (0..STRIP_COUNT) |s| {
                 const key = row_h[s];
-                const slot = self.hash_slot(s, key);
+                const slot = hash_slot(self.table, s, key);
                 slot.key = key;
                 if (slot.count < slot.rows.len) slot.rows[slot.count] = @intCast(cr);
                 slot.count +|= 1;
@@ -385,7 +488,7 @@ pub const Stitcher = struct {
             for (0..STRIP_COUNT) |s| {
                 const key = fy_hashes[s];
                 if (key == py_hashes[s]) continue; // Ignore static headers/sidebars.
-                const slot = self.hash_slot(s, key);
+                const slot = hash_slot(self.table, s, key);
                 if (slot.count > slot.rows.len) continue;
                 for (slot.rows[0..slot.count]) |row| {
                     const delta = @as(i32, row) - @as(i32, @intCast(y)) - self.last_pos;
@@ -394,7 +497,10 @@ pub const Stitcher = struct {
             }
         }
 
-        // Pick winning offset if it clearly beats the runner-up.
+        return self.winner();
+    }
+
+    fn winner(self: *const Stitcher) ?i32 {
         var best_votes: u32 = 0;
         var second_votes: u32 = 0;
         var best_delta: i32 = 0;
@@ -402,17 +508,18 @@ pub const Stitcher = struct {
             if (v > best_votes) {
                 second_votes = best_votes;
                 best_votes = v;
-                best_delta = @as(i32, @intCast(idx)) - h_i32;
+                best_delta = @as(i32, @intCast(idx)) - @as(i32, @intCast(self.height));
             } else if (v > second_votes) {
                 second_votes = v;
             }
         }
 
-        if (best_votes < 4 or best_votes < second_votes * 2) {
-            self.lost = true;
-            return false;
-        }
+        if (best_votes < 4 or best_votes < second_votes * 2) return null;
+        return best_delta;
+    }
 
+    fn merge_frame(self: *Stitcher, frame: [*]const u32, stride_pixels: usize, best_delta: i32, top: usize, bottom: usize) bool {
+        const h_i32: i32 = @intCast(self.height);
         self.lost = false;
         const new_pos = self.last_pos + best_delta;
         if (best_delta == 0) {
@@ -424,8 +531,6 @@ pub const Stitcher = struct {
         const added = (new_top - self.top_row) + (new_bottom - self.bottom_row);
         const rows = @abs(added);
         const overlap = self.height - rows;
-        const top = self.fixed_rows(false, overlap);
-        const bottom = self.fixed_rows(true, overlap - top);
         // A late strip from the previous frame can briefly seem to undo
         // the last step. It cannot establish motion without any overlap.
         if (best_delta == -self.edge_step and top + bottom + @abs(best_delta) >= self.height) return false;

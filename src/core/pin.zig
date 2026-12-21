@@ -96,12 +96,15 @@ pub fn transform(dst: [*]u32, src: [*]const u32, width: usize, height: usize, op
     }
 }
 
-// Keep a reliable 1:1 stop when a wheel crosses the original size.
-pub fn zoom(current: f32, steps: i32, longest: i32) f32 {
+// With zero steps, clamp a drag or pinch without snapping it to 1:1.
+pub fn zoom(current: f32, steps: i32, longest: i32, initial_fit: f32) f32 {
     var z = current;
-    const factor: f32 = if (steps > 0) 1.1 else 1.0 / 1.1;
-    for (0..@abs(std.math.clamp(steps, -40, 40))) |_| z *= factor;
-    if ((current < 1 and z > 1) or (current > 1 and z < 1) or @abs(z - 1) < 0.02) z = 1;
+    if (steps != 0) {
+        const factor: f32 = if (steps > 0) 1.1 else 1.0 / 1.1;
+        for (0..@abs(std.math.clamp(steps, -40, 40))) |_| z *= factor;
+        if ((current < 1 and z > 1) or (current > 1 and z < 1) or @abs(z - 1) < 0.02) z = 1;
+    }
+    const minimum = @min(0.05, initial_fit);
     const limit = @min(16.0, 16000.0 / @as(f32, @floatFromInt(@max(1, longest))));
-    return @min(limit, @max(0.05, z));
+    return @min(limit, @max(minimum, z));
 }

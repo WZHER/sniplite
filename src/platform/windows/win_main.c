@@ -19,6 +19,7 @@
 #define TIMER_UPDATE 34
 #define TIMER_HOTKEY_RETRY 35
 #define TIMER_HOTKEY_FOCUS 36
+#define TIMER_PIN_ORDER 38
 
 static win_context_t g_win_ctx;
 static NOTIFYICONDATAW g_tray;
@@ -250,6 +251,7 @@ static void CALLBACK on_foreground(HWINEVENTHOOK hook, DWORD event, HWND hwnd, L
     (void)thread;
     (void)time;
     if (hook == g_foreground_hook) {
+        if (g_win_ctx.pin_count) SetTimer(g_win_ctx.daemon_hwnd, TIMER_PIN_ORDER, 180, NULL);
         update_foreground(IsWindow(hwnd) ? hwnd : NULL);
         /* Restoring a window can activate a temporary foreground window
          * first. Recheck once after the activation messages settle. */
@@ -287,7 +289,7 @@ static void update_foreground(HWND activated) {
 }
 
 static void sync_foreground_hook(void) {
-    bool enabled = g_fullscreen || *snip_core_block_apps() || (g_unavailable && !g_hotkeys_disabled);
+    bool enabled = g_win_ctx.pin_count || g_fullscreen || *snip_core_block_apps() || (g_unavailable && !g_hotkeys_disabled);
     if (enabled && !g_foreground_hook) {
         g_foreground_hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
                                            NULL, on_foreground, 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -295,6 +297,12 @@ static void sync_foreground_hook(void) {
         UnhookWinEvent(g_foreground_hook);
         g_foreground_hook = NULL;
     }
+}
+
+void win_watch_pin_order(void) {
+    sync_foreground_hook();
+    if (g_win_ctx.pin_count) SetTimer(g_win_ctx.daemon_hwnd, TIMER_PIN_ORDER, 320, NULL);
+    else KillTimer(g_win_ctx.daemon_hwnd, TIMER_PIN_ORDER);
 }
 
 static void watch_foreground(bool fullscreen) {
@@ -616,6 +624,11 @@ static void tray_capture(HWND hwnd) {
 static LRESULT CALLBACK daemon_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     if (msg == WM_UPDATE_READY) {
         win_update_finish(&g_win_ctx);
+        return 0;
+    }
+    if (msg == WM_TIMER && wparam == TIMER_PIN_ORDER) {
+        KillTimer(hwnd, TIMER_PIN_ORDER);
+        win_pin_restore_order(&g_win_ctx);
         return 0;
     }
     if (msg == WM_TIMER && wparam == TIMER_HOTKEY_FOCUS) {

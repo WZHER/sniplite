@@ -608,6 +608,7 @@ static bool choose_image_path(wchar_t *path_buf, const char *default_name_utf8, 
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = GetActiveWindow();
     ofn.lpstrFilter = hdr ? L"HDR PNG (*.png)\0*.png\0" :
         L"PNG (*.png)\0*.png\0JPEG (*.jpg)\0*.jpg;*.jpeg\0BMP (*.bmp)\0*.bmp\0";
     ofn.nFilterIndex = jpeg ? 2 : 1;
@@ -701,7 +702,7 @@ typedef struct {
     HWND hwnd;
     pin_bitmap_t image;
     RECT bounds, view;
-    float zoom, start_zoom;
+    float zoom, start_zoom, initial_fit;
     int opacity, wheel[2], corner;
     bool topmost, dragging, coarse, saving;
     POINT start, anchor;
@@ -887,10 +888,9 @@ static void pin_status(win_pin_data_t *p, const wchar_t *text) {
     present_pin(p, p->bounds, p->coarse);
 }
 
-static void zoom_pin(win_pin_data_t *p, float z, POINT anchor, bool wheel) {
-    z = min(z, 16.0f);
-    if (z < 0.05f) z = 0.05f;
-    z = min(z, 16000.0f / max(p->image.w, p->image.h));
+static void zoom_pin(win_pin_data_t *p, float z, POINT anchor, int steps) {
+    bool wheel = steps && !p->dragging;
+    z = snip_core_pin_zoom(z, steps, max(p->image.w, p->image.h), p->initial_fit);
     /* Project from the first wheel tick. Feeding rounded pixels back into
      * MulDiv makes an equal number of ticks in reverse drift by several pixels. */
     RECT old = wheel && !IsRectEmpty(&p->wheel_base) && anchor.x == p->wheel_anchor.x &&
@@ -921,6 +921,31 @@ void win_pin_set_top(win_context_t *win, bool top) {
         win_pin_data_t *p = pin_data(win->pin_windows[i]);
         if (p && p->topmost != top) pin_top(p, top);
     }
+}
+
+/* Explorer can raise a taskbar after the fullscreen overlay closes.
+ * Only restore a visible pin if the taskbar actually covers it. */
+static void restore_above_taskbar(win_context_t *win, HWND bar) {
+    RECT r;
+    if (!bar || !IsWindowVisible(bar) || !GetWindowRect(bar, &r)) return;
+    for (int i = win->pin_count - 1; i >= 0; --i) {
+        HWND hwnd = win->pin_windows[i];
+        win_pin_data_t *p = pin_data(hwnd);
+        RECT hit;
+        if (!p || !p->topmost || p->dragging || !IsWindowVisible(hwnd) ||
+            !IntersectRect(&hit, &r, &p->bounds)) continue;
+        POINT pt = {(hit.left + hit.right) / 2, (hit.top + hit.bottom) / 2};
+        if (GetAncestor(WindowFromPoint(pt), GA_ROOT) == bar)
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+void win_pin_restore_order(win_context_t *win) {
+    if (win->pins_hidden || win->display_count || !win->pin_count) return;
+    restore_above_taskbar(win, FindWindowW(L"Shell_TrayWnd", NULL));
+    HWND bar = NULL;
+    while ((bar = FindWindowExW(NULL, bar, L"Shell_SecondaryTrayWnd", NULL)) != NULL)
+        restore_above_taskbar(win, bar);
 }
 
 /* Replace only after the new surface has been accepted by Windows. */
@@ -1097,7 +1122,7 @@ static void pin_command(win_pin_data_t *p, int cmd) {
             if (!snip_core_pin_ocr(p->image.pixels, p->image.w, p->image.h))
                 pin_status(p, win_label(text, WL_OCR_UNAVAILABLE));
             break;
-        case PIN_RESET: zoom_pin(p, 1, (POINT){p->bounds.left, p->bounds.top}, false); break;
+        case PIN_RESET: zoom_pin(p, 1, (POINT){p->bounds.left, p->bounds.top}, 0); break;
         case PIN_TOP_ALL:
             snip_core_pin_default(!snip_core_settings().pin_top);
             win_apply_preferences();
@@ -1247,7 +1272,7 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     if (p->corner & PIN_LEFT) dx = -dx;
                     if (p->corner & PIN_UP) dy = -dy;
                     float z = p->start_zoom + (dx * w + dy * h) / (w * w + h * h);
-                    if (z != p->zoom) zoom_pin(p, z, p->anchor, false);
+                    if (z != p->zoom) zoom_pin(p, z, p->anchor, 0);
                 } else move_pin(p, p->anchor.x + dx, p->anchor.y + dy, msg == WM_LBUTTONUP);
                 if (msg == WM_LBUTTONUP) ReleaseCapture();
             }
@@ -1268,8 +1293,7 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 pin_status(p, text);
             } else {
                 POINT pt = {(short)LOWORD(lp), (short)HIWORD(lp)};
-                float z = snip_core_pin_zoom(p->zoom, steps, max(p->image.w, p->image.h));
-                zoom_pin(p, z, pt, !p->dragging);
+                zoom_pin(p, p->zoom, pt, steps);
             }
             return 0;
         }
@@ -1373,6 +1397,7 @@ static bool present_new_pin(win_context_t *win, int x, int y, pin_bitmap_t image
             y = max(work.top, min(work.bottom - h, pt.y - h / 2));
         }
     }
+    p->initial_fit = p->zoom;
     HWND hwnd = CreateWindowExW((p->topmost ? WS_EX_TOPMOST : 0) | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
                                MAKEINTATOM(cls), L"sniplite", WS_POPUP, x, y, 1, 1,
                                NULL, NULL, win->instance, NULL);
@@ -1397,6 +1422,7 @@ static bool present_new_pin(win_context_t *win, int x, int y, pin_bitmap_t image
         win->pin_capacity = (int32_t)capacity;
     }
     win->pin_windows[win->pin_count++] = hwnd;
+    win_watch_pin_order();
     win->pins_hidden = false;
     ShowWindow(hwnd, SW_SHOWNA);
     SetForegroundWindow(hwnd);
@@ -2150,7 +2176,7 @@ static struct {
     snip_rect_t region;
     int32_t display;
     RECT area;
-    int w, h, thumb_w, thumb_h, quiet, previous, misses;
+    int w, h, thumb_w, thumb_h, quiet, previous, misses, wheel_parts;
     HDC dc;
     HBITMAP dib;
     uint32_t *pixels, *scratch;
@@ -2264,6 +2290,7 @@ static void long_command(int id) {
             KillTimer(panel, 2);
             bar->automatic = 1;
         } else if (scrolling.target && SetTimer(panel, 2, 1100, NULL)) {
+            scrolling.wheel_parts = scrolling.h < 160 * bar->scale ? 4 : scrolling.h < 320 * bar->scale ? 2 : 1;
             scrolling.misses = 0;
             scrolling.previous = -1;
             bar->automatic = 2;
@@ -2308,7 +2335,7 @@ static void long_command(int id) {
 static void long_step(void) {
     snip_long_bar_t *bar = &scrolling.bar;
     if (bar->automatic != 2) return;
-    POINT pt = {scrolling.area.left + scrolling.w / 2, scrolling.area.top + scrolling.h / 2};
+    POINT pt = {scrolling.area.left + scrolling.w / 2, scrolling.area.top + scrolling.h * 2 / 3};
     HWND child = WindowFromPoint(pt);
     HWND root = GetAncestor(child, GA_ROOT);
     DWORD pid = 0;
@@ -2320,10 +2347,22 @@ static void long_step(void) {
     if (bar->partial) return;
     scrolling.misses = scrolling.previous == bar->rows ? scrolling.misses + 1 : 0;
     scrolling.previous = bar->rows;
-    if (scrolling.misses >= 2 ||
-        !PostMessageW(child, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(pt.x, pt.y))) {
+    if (scrolling.previous < 0 && scrolling.wheel_parts > 1) SetTimer(scrolling.panel, 2, 550, NULL);
+    /* Small views need overlap. Let controls that accumulate fractional
+     * wheel ticks receive a full detent before deciding the page is stuck. */
+    if (scrolling.wheel_parts > 1 && scrolling.misses >= scrolling.wheel_parts && bar->rows == scrolling.h) {
+        /* Some controls discard fractional ticks entirely. */
+        scrolling.wheel_parts = 1;
+        scrolling.misses = 0;
+        SetTimer(scrolling.panel, 2, 1100, NULL);
+    }
+    if (scrolling.misses >= scrolling.wheel_parts + 1 ||
+        !PostMessageW(child, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA / scrolling.wheel_parts), MAKELPARAM(pt.x, pt.y))) {
         long_command(SNIP_LONG_AUTO);
         if (bar->rows == scrolling.h) bar->automatic = 3;
+    } else if (scrolling.quiet >= 12) {
+        scrolling.quiet = 0;
+        SetTimer(scrolling.panel, 1, 30, NULL);
     }
 }
 
@@ -2335,6 +2374,10 @@ static bool long_tick(void) {
     snip_core_stitch_feed(scrolling.pixels, scrolling.w);
     snip_long_bar_t *bar = &scrolling.bar;
     snip_core_stitch_bar(bar, -1, -1, NULL);
+    /* A scroll before our first wheel tick is manual. Do not add a
+     * second step while the user is already controlling the page. */
+    if (bar->automatic == 2 && scrolling.previous < 0 && old.rows != bar->rows)
+        long_command(SNIP_LONG_AUTO);
     if (old.rows == bar->rows && old.position == bar->position && old.paint_revision == bar->paint_revision &&
         old.lost == bar->lost && old.full == bar->full && old.partial == bar->partial) {
         if (++scrolling.quiet == 12) SetTimer(scrolling.panel, 1, 120, NULL);
@@ -2481,7 +2524,7 @@ bool win_long_capture_start(void *ctx, int32_t display_index, snip_rect_t region
     wc.lpszClassName = L"sniplite_next.long_bar";
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) goto fail;
 
-    POINT center = {r.left + w / 2, r.top + h / 2};
+    POINT center = {r.left + w / 2, r.top + h * 2 / 3};
     HWND target = GetAncestor(WindowFromPoint(center), GA_ROOT);
     if (target && GetWindowThreadProcessId(target, &scrolling.pid) && scrolling.pid != GetCurrentProcessId()) {
         scrolling.target = target;

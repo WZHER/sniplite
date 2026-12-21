@@ -180,7 +180,7 @@ int32_t snip_core_record_bar(const snip_record_bar_t *bar, float scale,
 /* Floating pin transforms use separate source and destination BGRA buffers. */
 enum { SNIP_PIN_CW = 1, SNIP_PIN_CCW, SNIP_PIN_FLIP_X, SNIP_PIN_FLIP_Y };
 bool snip_core_pin_transform(uint32_t *dst, const uint32_t *src, int32_t width, int32_t height, uint32_t op);
-float snip_core_pin_zoom(float current, int32_t steps, int32_t longest);
+float snip_core_pin_zoom(float current, int32_t steps, int32_t longest, float initial_fit);
 snip_rect_t snip_core_pin_frame(snip_rect_t view, int32_t width, int32_t height);
 bool snip_core_pin_edit(snip_rect_t frame);
 uint32_t snip_core_pin_key(uint32_t key, uint32_t modifiers);

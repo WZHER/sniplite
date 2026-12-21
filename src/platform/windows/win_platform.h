@@ -258,6 +258,8 @@ bool win_pin_create(void *ctx,
                     int32_t h,
                     int32_t stride);
 void win_pin_toggle_all(void *ctx);
+void win_watch_pin_order(void);
+void win_pin_restore_order(win_context_t *win);
 void win_pin_close_all(win_context_t *win);
 bool win_pin_open(win_context_t *win, const wchar_t *path, SIZE *size);
 bool win_save_in(wchar_t path[MAX_PATH], const uint32_t *px, int w, int h, const uint8_t *png, size_t length);

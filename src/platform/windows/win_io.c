@@ -1638,6 +1638,7 @@ static void clip_store(const clip_entry_t *e) {
 void win_clip_record(void) {
     if (GetClipboardSequenceNumber() == clip_hist_seq) return;
     clip_hist_seq = GetClipboardSequenceNumber();
+    if (!OpenClipboard(NULL)) return;
     clip_entry_t entry = {0};
     if (read_pin_dib(&entry.image)) {
         entry.used = true;
@@ -1652,6 +1653,7 @@ void win_clip_record(void) {
             clip_store(&entry);
         }
     }
+    CloseClipboard();
 }
 
 bool win_pin_open(win_context_t *win, const wchar_t *path, SIZE *size) {

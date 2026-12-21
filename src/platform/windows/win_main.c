@@ -20,7 +20,6 @@
 #define TIMER_HOTKEY_RETRY 35
 #define TIMER_HOTKEY_FOCUS 36
 #define TIMER_PIN_ORDER 38
-#define TIMER_CLIP_POLL 39
 
 static win_context_t g_win_ctx;
 static NOTIFYICONDATAW g_tray;
@@ -454,7 +453,6 @@ void win_tray_restore(void) {
 
 void win_pin_set_top(win_context_t *win, bool top);
 bool win_pin_hotkey(win_context_t *win, snip_hotkey_t key);
-void win_clip_record(void);
 void win_apply_preferences(void) {
     snip_settings_t prefs = snip_core_settings();
     win_cli_capture_mode(!prefs.capture_gdi);
@@ -642,10 +640,6 @@ static LRESULT CALLBACK daemon_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         PostQuitMessage(0);
         return 0;
     }
-    if (msg == WM_TIMER && wparam == TIMER_CLIP_POLL) {
-        win_clip_record();
-        return 0;
-    }
     if (msg == WM_TIMER && wparam == TIMER_HOTKEY_RETRY) {
         if (g_retry) update_foreground(NULL);
         if (g_retry) sync_foreground_hotkeys();
@@ -767,7 +761,6 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR cmdline, int show) 
     g_win_ctx.daemon_hwnd = CreateWindowExW(
         0, wc.lpszClassName, L"sniplite", 0,
         0, 0, 0, 0, HWND_MESSAGE, NULL, instance, NULL);
-    SetTimer(g_win_ctx.daemon_hwnd, TIMER_CLIP_POLL, 500, NULL);
 
     snip_platform_t plat;
     memset(&plat, 0, sizeof(plat));

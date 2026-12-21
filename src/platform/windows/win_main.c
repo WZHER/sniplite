@@ -453,6 +453,7 @@ void win_tray_restore(void) {
 
 void win_pin_set_top(win_context_t *win, bool top);
 bool win_pin_hotkey(win_context_t *win, snip_hotkey_t key);
+void win_clip_record(void);
 void win_apply_preferences(void) {
     snip_settings_t prefs = snip_core_settings();
     win_cli_capture_mode(!prefs.capture_gdi);
@@ -626,6 +627,10 @@ static LRESULT CALLBACK daemon_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         win_update_finish(&g_win_ctx);
         return 0;
     }
+    if (msg == WM_CLIPBOARDUPDATE) {
+        win_clip_record();
+        return 0;
+    }
     if (msg == WM_TIMER && wparam == TIMER_PIN_ORDER) {
         KillTimer(hwnd, TIMER_PIN_ORDER);
         win_pin_restore_order(&g_win_ctx);
@@ -761,6 +766,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR cmdline, int show) 
     g_win_ctx.daemon_hwnd = CreateWindowExW(
         0, wc.lpszClassName, L"sniplite", 0,
         0, 0, 0, 0, HWND_MESSAGE, NULL, instance, NULL);
+    AddClipboardFormatListener(g_win_ctx.daemon_hwnd);
 
     snip_platform_t plat;
     memset(&plat, 0, sizeof(plat));

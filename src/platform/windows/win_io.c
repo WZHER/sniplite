@@ -1603,10 +1603,86 @@ static bool read_pin_clipboard(win_context_t *win, pin_bitmap_t *image) {
     return ok || (*path && read_pin_file(image, path));
 }
 
+/* Clipboard history: every copy (image or text, from any program) is
+ * recorded; the pin hotkey walks it newest-first, ten entries max. */
+#define CLIP_HISTORY_MAX 10
+typedef struct {
+    bool used, text;
+    pin_bitmap_t image;
+    wchar_t *text_data;
+} clip_entry_t;
+static clip_entry_t clip_hist[CLIP_HISTORY_MAX];
+static int clip_hist_count = 0;
+static int clip_hist_pin = 0;
+static DWORD clip_hist_seq = 0;
+
+static void clip_release(clip_entry_t *e) {
+    if (e->text) {
+        free(e->text_data);
+    } else if (e->image.dib) {
+        DeleteObject(e->image.dib);
+        free(e->image.pixels);
+    }
+    *e = (clip_entry_t){0};
+}
+
+static void clip_store(const clip_entry_t *e) {
+    if (clip_hist_count == CLIP_HISTORY_MAX) {
+        clip_release(&clip_hist[0]);
+        memmove(clip_hist, clip_hist + 1, (CLIP_HISTORY_MAX - 1) * sizeof(clip_entry_t));
+        clip_hist_count--;
+    }
+    clip_hist[clip_hist_count++] = *e;
+}
+
+void win_clip_record(void) {
+    if (GetClipboardSequenceNumber() == clip_hist_seq) return;
+    clip_hist_seq = GetClipboardSequenceNumber();
+    clip_entry_t entry = {0};
+    if (read_pin_dib(&entry.image)) {
+        entry.used = true;
+        clip_store(&entry);
+    } else {
+        bool large = false;
+        WCHAR *text = read_pin_text(&large);
+        if (text) {
+            entry.used = true;
+            entry.text = true;
+            entry.text_data = text;
+            clip_store(&entry);
+        }
+    }
+}
+
 bool win_pin_open(win_context_t *win, const wchar_t *path, SIZE *size) {
     if (!win) return false;
+    if (path && *path) {
+        pin_bitmap_t image = {0};
+        if (!read_pin_file(&image, path)) return false;
+        win_opaque(image.pixels, (size_t)image.w * image.h);
+        if (size) *size = (SIZE){ image.w, image.h };
+        return present_new_pin(win, 0, 0, image, true);
+    }
+    win_clip_record();
+    if (clip_hist_pin < clip_hist_count) {
+        const clip_entry_t *e = &clip_hist[clip_hist_count - 1 - clip_hist_pin];
+        clip_hist_pin++;
+        if (e->text) {
+            pin_bitmap_t img = {0};
+            bool large = false;
+            bool ok = pin_text_card(&img, e->text_data, &large);
+            if (large) {
+                win_label_t msg;
+                win_notice(win_label(msg, WL_TEXT_TOO_LONG_TO_PIN), 2200);
+            }
+            if (size) *size = (SIZE){ img.w, img.h };
+            return ok;
+        }
+        if (size) *size = (SIZE){ e->image.w, e->image.h };
+        return present_new_pin(win, 0, 0, e->image, true);
+    }
     pin_bitmap_t image = {0};
-    if (!(path && *path ? read_pin_file(&image, path) : read_pin_clipboard(win, &image))) return false;
+    if (!read_pin_clipboard(win, &image)) return false;
     win_opaque(image.pixels, (size_t)image.w * image.h);
     if (size) *size = (SIZE){ image.w, image.h };
     return present_new_pin(win, 0, 0, image, true);

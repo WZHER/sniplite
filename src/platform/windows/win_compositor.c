@@ -265,6 +265,17 @@ static bool software_overlay(win_display_slot_t *slot) {
     return true;
 }
 
+static void remember_layers(win_display_slot_t *slot) {
+    for (int k = 0; k < SNIP_LAYER_COUNT; ++k) {
+        win_layer_t *l = &slot->layers[k];
+        l->prev_visible = l->visible;
+        l->prev_frame = l->frame;
+        l->dirty = false;
+        l->dirty_rect = (snip_rect_t){ 0 };
+    }
+    slot->patch_count = 0;
+}
+
 /* Commit only changed strips. A single bounding box covers almost all of a 4K drag. */
 static bool present_display(win_display_slot_t *slot) {
     if (slot->read_failed) return false;
@@ -275,19 +286,13 @@ static bool present_display(win_display_slot_t *slot) {
     snip_point_t points[4];
     bool rotated = snip_core_rotation(slot->display_index, points);
     if (slot->scene) {
-        if (!rotated && win_scene_present(slot)) {
-            for (int k = 0; k < SNIP_LAYER_COUNT; ++k) {
-                win_layer_t *l = &slot->layers[k];
-                l->prev_visible = l->visible;
-                l->prev_frame = l->frame;
-                l->dirty = false;
-                l->dirty_rect = (snip_rect_t){ 0 };
-            }
-            slot->patch_count = 0;
-            return true;
-        }
-        if (!software_overlay(slot)) return false;
-        add_damage(&damage, damage.bounds);
+        bool presented = !slot->screen_dib && !rotated && win_scene_present(slot);
+        remember_layers(slot);
+        if (presented) return true;
+        slot->rotated = rotated;
+        if (rotated) memcpy(slot->corners, points, sizeof(points));
+        return software_overlay(slot);
+
     }
     if (rotated != slot->rotated || (rotated && memcmp(slot->corners, points, sizeof(points)))) {
         int pad = 2 + (int)(slot->scale_factor * 2);
@@ -901,7 +906,7 @@ static bool cloak(HWND hwnd, BOOL value) {
 }
 
 void win_overlay_stage(win_display_slot_t *slot) {
-    HWND capture_window = capture_windows[0];
+    HWND capture_window = capture_windows[slot->display_index];
     if (!capture_window || !cloak(capture_window, TRUE)) return;
     slot->staged = true;
     slot->overlay_hwnd = capture_window;
@@ -999,7 +1004,18 @@ void win_overlay_release(win_display_slot_t *slot) {
     DestroyWindow(hwnd);
 }
 
+static void close_shades(win_context_t *win) {
+    while (win->shade_count) {
+        int i = --win->shade_count;
+        HWND hwnd = win->shades[i].hwnd;
+        ShowWindow(hwnd, SW_HIDE);
+        win_scene_close(&win->shades[i].scene, false);
+        DestroyWindow(hwnd);
+    }
+}
+
 void win_overlay_close(win_context_t *win) {
+    close_shades(win);
     dialog_open = false;
     if (win->picker_popup) DestroyWindow(win->picker_popup);
     win->picker_popup = NULL;
@@ -1111,11 +1127,23 @@ void win_layer_set_box(void *ctx,
     layer->visible = visible;
 }
 
+/* If the bands are already visible, publish the frozen frame, border
+ * and magnifier together. Otherwise show the selection before readback. */
+void win_preview_selection(win_display_slot_t *slot) {
+    if (!win_scene_previewing(slot->scene)) {
+        if (!win_scene_present(slot) || !win_scene_commit(slot->scene)) return;
+        remember_layers(slot);
+    }
+    if (SetForegroundWindow(slot->overlay_hwnd)) SetFocus(slot->overlay_hwnd);
+}
+
 /* Present all updated retained layers across monitors. */
 void win_layer_commit(void *ctx) {
     win_context_t *win = (win_context_t *)ctx;
     for (int32_t i = 0; i < win->display_count; i++) {
-        if (!present_display(&win->slots[i])) {
+        win_display_slot_t *slot = &win->slots[i];
+        if ((slot->probe && !win_finish_probe(slot)) || !present_display(slot)) {
+
             snip_core_cancel_capture();
             return;
         }
@@ -1177,11 +1205,12 @@ void win_layer_commit(void *ctx) {
         }
     }
     if (win->first.ready) win->first.painted = win_now_ms(ctx);
+    close_shades(win);
     /* Read back while focus changes. Map on demand for the first pixel
      * outside the cached tile, for software painting, or for export. */
     for (int i = 0; i < win->display_count; ++i) win_queue_pixels(&win->slots[i]);
-    SetForegroundWindow(focus);
-    SetFocus(focus);
+    if (GetFocus() != focus && SetForegroundWindow(focus)) SetFocus(focus);
+
     ScreenToClient(focus, &pt);
     SendMessageW(focus, WM_SETCURSOR, (WPARAM)focus, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
     if (snip_core_picker_mode()) PostMessageW(focus, WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y));

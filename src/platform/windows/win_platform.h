@@ -82,6 +82,7 @@ typedef struct {
     struct ID3D11Texture2D *staging;
     struct IDXGIOutputDuplication *held;
     struct ID3D11Texture2D *desktop;
+    struct ID3D11Texture2D *probe;
     RECT sample;
     struct ID3D11DeviceContext *reader;
     HMODULE d3d;
@@ -94,7 +95,7 @@ typedef struct {
     HWND overlay_hwnd;
     int32_t display_index;
     wchar_t high_surrogate;
-    bool dragging, staged, primed, text_input, composing, read_failed;
+    bool dragging, staged, primed, text_input, composing, read_failed, masked_probe;
     snip_point_t corners[4];
     bool rotated;
     win_layer_t layers[SNIP_LAYER_COUNT];
@@ -105,11 +106,15 @@ struct win_present *win_present_open(struct ID3D11Device *);
 struct win_present *win_present_ref(struct win_present *);
 void win_present_release(struct win_present *);
 bool win_scene_commit(struct win_scene *);
-struct win_scene *win_scene_freeze(struct win_present *, struct ID3D11DeviceContext *, struct ID3D11Texture2D *,
-                                   int, int);
+bool win_scene_previewing(const struct win_scene *);
+struct win_scene *win_scene_prepare(struct win_present *, struct win_scene *, int, int);
+struct win_scene *win_scene_preview(struct win_present *, int, int, HWND, snip_rect_t);
+bool win_scene_freeze(struct win_scene *, struct ID3D11DeviceContext *, struct ID3D11Texture2D *, int, int);
 bool win_scene_close(struct win_scene **, bool reuse);
 bool win_scene_present(win_display_slot_t *);
 void win_queue_pixels(win_display_slot_t *);
+bool win_finish_probe(win_display_slot_t *);
+void win_preview_selection(win_display_slot_t *);
 bool win_read_pixels(win_display_slot_t *);
 
 /* Global state for the Windows platform backend. */
@@ -119,6 +124,8 @@ typedef struct {
     int32_t display_count;
     int32_t captured_count;
     bool first_frame, refresh_gpu;
+    struct { HWND hwnd; struct win_scene *scene; } shades[SNIP_MAX_DISPLAYS];
+    int shade_count;
     bool transient;
     struct {
         double start, grab, ready, painted, focused;

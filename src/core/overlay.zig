@@ -112,6 +112,7 @@ pub const OverlaySession = struct {
     pin_before_drag: Point = .{},
     stitch_canvas: []u32 = &.{},
     suppress_first_frame: bool = false,
+    requested_selection: ?Rect = null,
     capture_target: union(enum) { none, desktop, region: Rect } = .none,
     sink: ?CaptureSink = null,
     sink_ctx: ?*anyopaque = null,

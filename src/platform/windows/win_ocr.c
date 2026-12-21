@@ -152,7 +152,19 @@ int win_ocr_child(const char *handle) {
     return 0;
 }
 
+/* The UI owns the mapping. Only process startup runs in parallel with
+ * selection, and must finish before the handles can be reused or freed. */
+static PTP_WORK warmup;
+
+static void finish_warmup(void) {
+    if (!warmup) return;
+    WaitForThreadpoolWorkCallbacks(warmup, FALSE);
+    CloseThreadpoolWork(warmup);
+    warmup = NULL;
+}
+
 static void release_worker(bool wait) {
+    finish_warmup();
     if (worker.process) {
         worker.info->width = 0;
         SetEvent(worker.request);
@@ -240,6 +252,9 @@ static void CALLBACK ocr_timer(HWND hwnd, UINT msg, UINT_PTR id, DWORD time) {
 }
 
 static bool reserve_worker(size_t size) {
+    finish_warmup();
+
+
     if (worker.size < size || (worker.process && WaitForSingleObject(worker.process, 0) != WAIT_TIMEOUT))
         release_worker(false);
     if (!worker.info) {
@@ -254,11 +269,24 @@ static bool reserve_worker(size_t size) {
     return worker.info != NULL;
 }
 
+static void CALLBACK start_worker(PTP_CALLBACK_INSTANCE instance, void *ctx, PTP_WORK work) {
+    (void)instance;
+    (void)ctx;
+    (void)work;
+    launch_worker(); /* A failed warmup is retried by run_offline. */
+}
+
 void win_ocr_prepare(win_context_t *win) {
-    if (win->ocr_job || worker.process || !snip_core_is_capturing()) return;
+    if (win->ocr_job || warmup || worker.process || !snip_core_is_capturing()) return;
     if (!win_ocr_packed() && !win_ocr_installed()) return;
-    if (!reserve_worker(4 * 1024 * 1024) || FAILED(launch_worker()) ||
-        !SetTimer(win->daemon_hwnd, OCR_TIMER, OCR_IDLE, ocr_timer)) win_ocr_stop();
+    if (!reserve_worker(4 * 1024 * 1024) ||
+        !SetTimer(win->daemon_hwnd, OCR_TIMER, OCR_IDLE, ocr_timer)) {
+        win_ocr_stop();
+        return;
+    }
+    warmup = CreateThreadpoolWork(start_worker, NULL, NULL);
+    if (warmup) SubmitThreadpoolWork(warmup);
+
 }
 
 /* Copy before returning: the Zig selection is released immediately after dispatch. */

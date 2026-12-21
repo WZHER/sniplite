@@ -13,6 +13,7 @@
 
 static void cancel_snap(win_context_t *win);
 static void CALLBACK collect_windows(PTP_CALLBACK_INSTANCE instance, void *ctx, PTP_WORK work);
+static snip_rect_t first_snap(win_context_t *win, RECT m, POINT pt);
 
 /* A warmed device holds no desktop frame. Duplication exists only during capture. */
 typedef struct {
@@ -202,9 +203,10 @@ void win_queue_pixels(win_display_slot_t *slot) {
     slot->desktop = NULL;
 }
 
-bool win_read_pixels(win_display_slot_t *slot) {
+static bool map_pixels(win_display_slot_t *slot) {
+    if (slot->read_failed) return false;
     if (slot->screen_pixels) return true;
-    if (!slot->staging || slot->read_failed) return false;
+    if (!slot->staging) return false;
     win_queue_pixels(slot);
     D3D11_MAPPED_SUBRESOURCE map;
     HRESULT hr =
@@ -226,7 +228,13 @@ bool win_read_pixels(win_display_slot_t *slot) {
     return true;
 }
 
+bool win_read_pixels(win_display_slot_t *slot) {
+    return (!slot->probe || win_finish_probe(slot)) && map_pixels(slot);
+}
+
 static void release_staging(win_display_slot_t *slot) {
+    if (slot->probe) ID3D11Texture2D_Release(slot->probe);
+    slot->probe = NULL;
     if (!slot->staging) return;
     if (slot->desktop) release_frame(slot->held, slot->desktop);
     slot->desktop = NULL;
@@ -248,13 +256,22 @@ typedef struct {
     RECT bounds;
     HRESULT status;
     UINT white;
-    bool hdr, masked, compose;
+    bool hdr, masked, compose, preview, affinity;
     ID3D11Texture2D *probe, *desktop;
     RECT sample;
     struct win_scene *scene;
     ID3D11DeviceContext *ctx;
     ID3D11Texture2D *stage;
 } desktop_frame_t;
+
+typedef struct {
+    HMONITOR monitor;
+    RECT bounds;
+    PTP_WORK work;
+    HBITMAP bitmap;
+    uint32_t *pixels;
+    bool started, ok;
+} gdi_grab_t;
 
 typedef struct {
     win_context_t *win;
@@ -264,6 +281,8 @@ typedef struct {
     double deadline;
     desktop_frame_t frames[SNIP_MAX_DISPLAYS];
     HWND windows[SNIP_MAX_DISPLAYS];
+    gdi_grab_t reads[SNIP_MAX_DISPLAYS];
+    int read_count;
 } enum_monitor_ctx_t;
 
 /* Queue all outputs before waiting on any of them. Software and HDR paths
@@ -307,11 +326,15 @@ static bool stage_texture(gpu_output_t *item, ID3D11Texture2D *texture, desktop_
                 ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)frame->probe, 0, i, 19, 0,
                                                           (ID3D11Resource *)texture, 0, &box);
             }
-            /* Submit the tile ahead of the full-size surface allocation. */
+            /* The tile can finish while the desktop and selection are composed. */
             ID3D11DeviceContext_Flush(ctx);
         }
     }
-    if (compose) frame->scene = win_scene_freeze(item->present, ctx, texture, w, h);
+    if (compose) {
+        if (!frame->scene) frame->scene = win_scene_prepare(item->present, NULL, w, h);
+        if (frame->scene && !win_scene_freeze(frame->scene, ctx, texture, w, h))
+            win_scene_close(&frame->scene, false);
+    }
     if (FAILED(ID3D11Device_CreateTexture2D(device, &desc, NULL, &stage))) {
         ID3D11DeviceContext_Release(ctx);
         return false;
@@ -343,12 +366,11 @@ static void drop_frame(desktop_frame_t *frame) {
 /* A non-black sample proves this is not a blank virtual output. All dark
  * probes still require the full image before we decide to fall back to GDI.
  * The initial magnifier reads its pixels from this same immutable frame. */
-static bool sample_tile(desktop_frame_t *f, win_display_slot_t *slot) {
+static bool sample_tile(win_display_slot_t *slot, ID3D11Texture2D *probe, RECT r, bool masked) {
     D3D11_MAPPED_SUBRESOURCE map;
-    if (FAILED(ID3D11DeviceContext_Map(f->ctx, (ID3D11Resource *)f->probe, 0, D3D11_MAP_READ, 0, &map)))
+    if (FAILED(ID3D11DeviceContext_Map(slot->reader, (ID3D11Resource *)probe, 0, D3D11_MAP_READ, 0, &map)))
         return false;
     /* The software scratch is idle until the desktop has been mapped. */
-    const RECT r = f->sample;
     int w = r.right - r.left, h = r.bottom - r.top;
     uint32_t bits = 0;
     for (int y = 0; y < h; y++) {
@@ -360,11 +382,11 @@ static bool sample_tile(desktop_frame_t *f, win_display_slot_t *slot) {
     }
     const uint32_t *p = (uint32_t *)((uint8_t *)map.pData + 19 * map.RowPitch);
     bits |= p[0] | p[1] | p[2] | p[3];
-    ID3D11DeviceContext_Unmap(f->ctx, (ID3D11Resource *)f->probe, 0);
-    return f->masked || (bits & 0xffffff);
+    ID3D11DeviceContext_Unmap(slot->reader, (ID3D11Resource *)probe, 0);
+    return masked || (bits & 0xffffff) != 0;
 }
 
-static bool read_texture(desktop_frame_t *frame, win_display_slot_t *slot, bool preserve) {
+static bool read_texture(desktop_frame_t *frame, win_display_slot_t *slot, bool preserve, bool defer_probe) {
     ID3D11DeviceContext *ctx = frame->ctx;
     ID3D11Texture2D *stage = frame->stage;
     UINT white = frame->white;
@@ -380,7 +402,14 @@ static bool read_texture(desktop_frame_t *frame, win_display_slot_t *slot, bool 
             slot->held = frame->dup;
             frame->desktop = NULL;
             frame->dup = NULL;
-            if (sample_tile(frame, slot)) {
+            if (defer_probe) {
+                slot->sample = frame->sample;
+                slot->probe = frame->probe;
+                slot->masked_probe = frame->masked;
+                frame->probe = NULL;
+                return true;
+            }
+            if (sample_tile(slot, frame->probe, frame->sample, frame->masked)) {
                 slot->sample = frame->sample;
                 return true;
             }
@@ -485,43 +514,140 @@ static HRESULT queue_output(win_context_t *win, gpu_output_t *item, desktop_fram
     return hr;
 }
 
-/* All output handles already exist on entry. The UI thread owns all
- * windows and does not touch the D3D context until the worker returns. */
-static void CALLBACK acquire_frames(PTP_CALLBACK_INSTANCE instance, void *arg, PTP_WORK work) {
-    (void)instance;
-    (void)work;
-    enum_monitor_ctx_t *batch = arg;
+/* Resolve the initial opening once in desktop coordinates. An empty
+ * opening dims an inactive screen. A full-screen hit needs no mask. */
+typedef struct {
+    win_context_t *win;
+    POINT cursor;
+    snip_rect_t region;
+    bool fixed;
+} selection_plan_t;
+
+static bool preview_box(const selection_plan_t *plan, RECT m, snip_rect_t *box) {
+    *box = (snip_rect_t){0};
+    if (plan->fixed) {
+        snip_rect_t r = plan->region;
+        if (r.right <= m.left || r.bottom <= m.top || r.left >= m.right || r.top >= m.bottom) return true;
+        if (r.left < m.left || r.top < m.top || r.right > m.right || r.bottom > m.bottom) return false;
+        *box = (snip_rect_t){r.left - m.left, r.top - m.top, r.right - m.left, r.bottom - m.top};
+    } else {
+        if (!PtInRect(&m, plan->cursor)) return true;
+        *box = first_snap(plan->win, m, plan->cursor);
+        if (box->right <= box->left) return false;
+    }
+    return box->left || box->top || box->right != m.right - m.left || box->bottom != m.bottom - m.top;
+}
+
+static void CALLBACK grab_desktop(PTP_CALLBACK_INSTANCE instance, void *arg, PTP_WORK work);
+
+/* Only prefetch known software outputs. A failed or protected duplication
+ * must reach the normal fallback checks before any desktop read. */
+static BOOL CALLBACK queue_software(HMONITOR monitor, HDC dc, LPRECT m, LPARAM arg) {
+    (void)dc;
+    enum_monitor_ctx_t *batch = (enum_monitor_ctx_t *)arg;
+    if (batch->read_count >= SNIP_MAX_DISPLAYS) return FALSE;
+    gdi_grab_t *job = &batch->reads[batch->read_count++];
+    job->monitor = monitor;
+    job->bounds = *m;
+    job->work = CreateThreadpoolWork(grab_desktop, job, NULL);
+    if (job->work) SubmitThreadpoolWork(job->work);
+    return TRUE;
+}
+
+/* One selection plan for every interactive entry point. The mask uses
+ * desktop coordinates even when the source needs rotation or tone mapping. */
+static void prime_desktop(enum_monitor_ctx_t *batch, PTP_WORK collect) {
+    int monitors = GetSystemMetrics(SM_CMONITORS);
+    if (!batch->count) {
+        if (monitors > 1 && !snip_core_settings().hdr_output)
+            EnumDisplayMonitors(NULL, NULL, queue_software, (LPARAM)batch);
+        return;
+    }
+    if (batch->count != monitors) return;
+    RECT bounds[SNIP_MAX_DISPLAYS];
+    HWND targets[SNIP_MAX_DISPLAYS] = {0};
+    int index[SNIP_MAX_DISPLAYS], n = 0;
+    bool remote = GetSystemMetrics(SM_REMOTESESSION) != 0;
     for (int i = 0; i < batch->count; ++i) {
         desktop_frame_t *f = &batch->frames[i];
-        if (f->status == S_OK && f->dup)
-            f->status = queue_output(batch->win, &gpu.outputs[i], f, batch->deadline);
+        if (monitors > 1 && f->status == S_FALSE && !f->hdr)
+            queue_software(gpu.outputs[i].monitor, NULL, &f->bounds, (LPARAM)batch);
+        if (FAILED(f->status) || !gpu.outputs[i].present || (remote && (f->hdr || !f->dup))) continue;
+        index[n] = i;
+        bounds[n++] = f->bounds;
+    }
+    if (!n) return;
+    win_overlay_prime(bounds, n, targets);
+    for (int j = 0; j < n; ++j) batch->windows[index[j]] = targets[j];
+    if (remote) return;
+    win_context_t *win = batch->win;
+    selection_plan_t plan = {.win = win};
+    plan.fixed = snip_core_requested_selection(&plan.region);
+    if (!plan.fixed) {
+        if (!collect) return;
+        WaitForThreadpoolWorkCallbacks(collect, FALSE);
+        if (!GetCursorPos(&plan.cursor)) return;
+    }
+    for (int j = 0; j < n; ++j) {
+        int i = index[j];
+        desktop_frame_t *f = &batch->frames[i];
+        HWND hwnd = targets[j];
+        RECT r = bounds[j], current;
+        snip_rect_t box;
+        if (!hwnd || !preview_box(&plan, r, &box) ||
+            !GetWindowRect(hwnd, &current) || !EqualRect(&current, &r)) continue;
+        f->affinity = true;
+        if (!win_exclude_from_capture(hwnd)) continue;
+        f->scene = win_scene_preview(gpu.outputs[i].present, r.right - r.left, r.bottom - r.top, hwnd, box);
+        f->preview = win_scene_previewing(f->scene);
+    }
+    /* One commit per adapter. Keep temporary roots excluded until the
+     * software window covers them, including during HDR fallback reads. */
+    for (int i = 0; i < batch->count; ++i) {
+        desktop_frame_t *f = &batch->frames[i];
+        if (f->preview && !win_scene_commit(f->scene)) win_scene_close(&f->scene, false);
+        if (f->hdr || !f->dup) {
+            if (f->scene) {
+                int k = win->shade_count++;
+                win->shades[k].hwnd = batch->windows[i];
+                win->shades[k].scene = f->scene;
+                batch->windows[i] = NULL;
+                f->scene = NULL;
+            }
+            f->affinity = f->preview = false;
+        }
     }
 }
 
-/* Only start empty targets if the whole desktop supports composition.
- * Window discovery, the first refresh and window placement can overlap. */
-static bool prime_desktop(enum_monitor_ctx_t *batch) {
-    if (!batch->count || batch->count != GetSystemMetrics(SM_CMONITORS)) return false;
-    RECT bounds[SNIP_MAX_DISPLAYS];
-    for (int i = 0; i < batch->count; i++) {
-        const desktop_frame_t *f = &batch->frames[i];
-        if (f->status != S_OK || f->hdr || !gpu.outputs[i].present) return false;
-        bounds[i] = f->bounds;
-    }
-    PTP_WORK work = CreateThreadpoolWork(acquire_frames, batch, NULL);
-    if (!work) return false;
-    SubmitThreadpoolWork(work);
-    win_overlay_prime(bounds, batch->count, batch->windows);
-    WaitForThreadpoolWorkCallbacks(work, FALSE);
-    CloseThreadpoolWork(work);
-    /* On a static desktop the window itself can trigger the first refresh.
-     * If showing it outlasted the wait, check once without blocking. */
+static void acquire_frames(enum_monitor_ctx_t *batch) {
     for (int i = 0; i < batch->count; ++i) {
         desktop_frame_t *f = &batch->frames[i];
-        if (f->status == DXGI_ERROR_WAIT_TIMEOUT && f->dup && batch->windows[i])
-            f->status = queue_output(batch->win, &gpu.outputs[i], f, 0);
+        if (f->status != S_OK || !f->dup) continue;
+        gpu_output_t *item = &gpu.outputs[i];
+        if (f->compose && !f->hdr && item->present) {
+            RECT r = f->bounds;
+            f->scene = win_scene_prepare(item->present, f->scene, r.right - r.left, r.bottom - r.top);
+        }
+        f->status = queue_output(batch->win, item, f, batch->deadline);
+        if (f->status != S_OK) win_scene_close(&f->scene, false);
     }
-    return true;
+    /* Do not re-include any preview until all outputs have finished reading.
+     * Retire a lost target before falling back to a software read. */
+    for (int i = 0; i < batch->count; ++i) {
+        desktop_frame_t *f = &batch->frames[i];
+        if (!f->affinity) continue;
+        HWND hwnd = batch->windows[i];
+        RECT r;
+        if (SetWindowDisplayAffinity(hwnd, WDA_NONE) &&
+            (!f->preview || (f->scene && GetWindowRect(hwnd, &r) && EqualRect(&r, &f->bounds)))) continue;
+        ShowWindow(hwnd, SW_HIDE);
+        win_scene_close(&f->scene, false);
+        DestroyWindow(hwnd);
+        batch->windows[i] = NULL;
+        if (f->status == S_OK) f->status = f->masked ? E_ABORT : S_FALSE;
+        if (f->preview && FAILED(DwmFlush())) f->status = E_ABORT;
+        f->preview = false;
+    }
 }
 
 /* GDI remains available if the device is cold, rotated, or temporarily unavailable. */
@@ -541,7 +667,16 @@ static HRESULT capture_fast(enum_monitor_ctx_t *batch, win_display_slot_t *slot,
         }
         if (hr != DXGI_ERROR_ACCESS_LOST) *hdr = source->hdr;
         if (hr == S_OK) {
-            if (!source->stage || !read_texture(source, slot, preserve)) {
+            /* A masked output never falls back to GDI. Keep multiple
+             * displays in the same commit even when one is ready first. */
+            RECT bounds;
+            HWND target = batch->windows[i];
+            bool primed = source->scene && target && GetWindowRect(target, &bounds) &&
+                          EqualRect(&bounds, &slot->monitor_rect);
+            bool defer_probe = primed && batch->count == 1 && (!source->masked || source->preview);
+            if (source->preview && !primed) {
+                hr = source->masked ? E_ABORT : S_FALSE;
+            } else if (!source->stage || !read_texture(source, slot, preserve, defer_probe)) {
                 if (FAILED(ID3D11Device_GetDeviceRemovedReason(item->device))) batch->stale = true;
                 hr = source->masked ? E_ABORT : S_FALSE;
             } else if (!source->white && !source->masked && !slot->desktop && !has_color(slot)) {
@@ -560,6 +695,10 @@ static HRESULT capture_fast(enum_monitor_ctx_t *batch, win_display_slot_t *slot,
                     batch->windows[i] = NULL;
                 }
             }
+        }
+        if (source->preview && batch->windows[i]) {
+            ShowWindow(batch->windows[i], SW_HIDE);
+            if (FAILED(DwmFlush())) return E_ABORT;
         }
         known = hr != DXGI_ERROR_ACCESS_LOST;
         if (!known || hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
@@ -679,6 +818,7 @@ bool win_capture_read(void *ctx, int32_t display, snip_rect_t rect, uint32_t *pi
     if (rect.left < 0 || rect.top < 0 || rect.right <= rect.left || rect.bottom <= rect.top ||
         rect.right > slot->pixel_width || rect.bottom > slot->pixel_height) return false;
     int w = rect.right - rect.left, h = rect.bottom - rect.top;
+    if (slot->probe && !win_finish_probe(slot)) return false;
     if (!slot->screen_pixels && slot->scene && rect.left == slot->sample.left &&
         rect.top == slot->sample.top && rect.right == slot->sample.right && rect.bottom == slot->sample.bottom) {
         memcpy(pixels, slot->back_pixels, (size_t)w * h * 4);
@@ -700,7 +840,10 @@ bool win_picker_sample(void *ctx, int32_t display, snip_rect_t rect, uint32_t *p
     int w = rect.right - rect.left, h = rect.bottom - rect.top;
     if (w < 1 || h < 1 || w > 25 || h > 19 || rect.left < 0 || rect.top < 0 ||
         rect.right > slot->pixel_width || rect.bottom > slot->pixel_height) return false;
-    if (!picker.dc) return win_capture_read(ctx, display, rect, pixels);
+    if (!picker.dc) {
+        if (win->first_frame && slot->probe) win_preview_selection(slot);
+        return win_capture_read(ctx, display, rect, pixels);
+    }
     int x = slot->monitor_rect.left + rect.left, y = slot->monitor_rect.top + rect.top;
     if (picker.monitor != slot->monitor) {
         shot_wgc_close(picker.hdr);
@@ -746,44 +889,89 @@ static BOOL skip_monitor(const RECT *r) {
     return !snip_core_capture_requires((snip_rect_t){r->left, r->top, r->right, r->bottom});
 }
 
-typedef struct {
-    win_display_slot_t *slot;
-    bool started, ok;
-} gdi_grab_t;
-
-/* Keep the screen and memory DCs on their owning thread. The UI thread
- * touches only the hidden window while the desktop is being copied. */
+/* The worker owns both DCs. The bitmap is transferred only when the
+ * second monitor enumeration still describes exactly the same output. */
 static void CALLBACK grab_desktop(PTP_CALLBACK_INSTANCE instance, void *arg, PTP_WORK work) {
     (void)instance;
     (void)work;
     gdi_grab_t *job = arg;
     job->started = true;
-    win_display_slot_t *slot = job->slot;
+    RECT m = job->bounds;
+    int w = m.right - m.left, h = m.bottom - m.top;
+    if (!job->bitmap) job->bitmap = win_bitmap(w, h, &job->pixels);
+    if (!job->bitmap) return;
     HDC screen = GetDC(NULL);
     if (!screen) return;
     HDC dc = CreateCompatibleDC(screen);
     if (dc) {
-        job->ok = SelectObject(dc, slot->screen_dib) &&
-                  BitBlt(dc, 0, 0, slot->pixel_width, slot->pixel_height, screen, slot->monitor_rect.left,
-                         slot->monitor_rect.top, SRCCOPY | CAPTUREBLT) && GdiFlush();
+        job->ok = SelectObject(dc, job->bitmap) &&
+                  BitBlt(dc, 0, 0, w, h, screen, m.left, m.top, SRCCOPY | CAPTUREBLT) && GdiFlush();
         DeleteDC(dc);
     }
     ReleaseDC(NULL, screen);
 }
 
-static bool capture_gdi(win_display_slot_t *slot, bool stage) {
-    if (!ensure_bitmap(slot)) return false;
-    gdi_grab_t job = { .slot = slot };
-    PTP_WORK work = stage ? CreateThreadpoolWork(grab_desktop, &job, NULL) : NULL;
-    if (work) SubmitThreadpoolWork(work);
-    if (stage) win_overlay_stage(slot);
-    if (work) {
-        /* A busy pool must not delay the read once the window is ready. */
-        WaitForThreadpoolWorkCallbacks(work, TRUE);
-        CloseThreadpoolWork(work);
+static void join_grab(gdi_grab_t *job) {
+    if (!job->work) return;
+    WaitForThreadpoolWorkCallbacks(job->work, TRUE);
+    CloseThreadpoolWork(job->work);
+    job->work = NULL;
+}
+
+static bool capture_gdi(win_display_slot_t *slot, enum_monitor_ctx_t *batch) {
+    gdi_grab_t local = {.bounds = slot->monitor_rect, .bitmap = slot->screen_dib, .pixels = slot->screen_pixels};
+    gdi_grab_t *job = &local;
+    if (batch) {
+        for (int i = 0; !local.bitmap && i < batch->read_count; ++i) {
+            gdi_grab_t *read = &batch->reads[i];
+            if (read->monitor == slot->monitor && EqualRect(&read->bounds, &local.bounds)) {
+                job = read;
+                break;
+            }
+        }
+        if (job == &local) {
+            job->work = CreateThreadpoolWork(grab_desktop, job, NULL);
+            if (job->work) SubmitThreadpoolWork(job->work);
+        }
+        win_overlay_stage(slot);
     }
-    if (!job.started) grab_desktop(NULL, &job, NULL);
-    return job.ok;
+    join_grab(job);
+    if (!job->started) grab_desktop(NULL, job, NULL);
+    slot->screen_dib = job->bitmap;
+    slot->screen_pixels = job->pixels;
+    slot->screen_stride = slot->pixel_width;
+    job->bitmap = NULL;
+    return job->ok;
+}
+
+/* A virtual output may deliver a valid texture containing only black. */
+bool win_finish_probe(win_display_slot_t *slot) {
+    ID3D11Texture2D *probe = slot->probe;
+    slot->probe = NULL;
+    bool valid = sample_tile(slot, probe, slot->sample, slot->masked_probe);
+    ID3D11Texture2D_Release(probe);
+    if (valid) return true;
+    bool mapped = map_pixels(slot);
+    if (slot->masked_probe) {
+        slot->read_failed = !mapped;
+        return mapped;
+    }
+    if (mapped && has_color(slot)) return true;
+    /* Hide the preview before GDI reads the desktop. A device failure
+     * should not permanently switch a healthy output to software. */
+    ShowWindow(slot->overlay_hwnd, SW_HIDE);
+    if (FAILED(DwmFlush())) {
+        slot->read_failed = true;
+        return false;
+    }
+    release_staging(slot);
+    slot->read_failed = !capture_gdi(slot, NULL);
+    if (mapped && !slot->read_failed && has_color(slot) && TryAcquireSRWLockExclusive(&gpu.lock)) {
+        for (int i = 0; i < gpu.count; i++)
+            if (gpu.outputs[i].monitor == slot->monitor) gpu.outputs[i].use_gdi = true;
+        ReleaseSRWLockExclusive(&gpu.lock);
+    }
+    return !slot->read_failed;
 }
 
 /* Capture each active monitor into one top-down BGRA surface. */
@@ -823,7 +1011,7 @@ static BOOL CALLBACK enum_monitor_proc(HMONITOR monitor, HDC hdc, LPRECT rect, L
     hr = capture_fast(ectx, slot, &hdr);
     if (hr != S_OK) {
         if (hr == E_ABORT) { release_bitmaps(slot); return skip_monitor(rect); }
-        if (!capture_gdi(slot, !slot->display_index && !direct && !snip_core_picker_mode())) {
+        if (!capture_gdi(slot, !direct && !snip_core_picker_mode() ? ectx : NULL)) {
             win_overlay_release(slot);
             release_bitmaps(slot);
             return skip_monitor(rect);
@@ -907,11 +1095,16 @@ bool win_capture_begin(void *ctx, snip_display_list_t *out_displays) {
             f->status = duplicate_output(&gpu.outputs[i], f, changed);
         }
     }
-    if (ectx.count) {
-        ectx.deadline = win_now_ms(win) + 36;
-        if (!snap || !prime_desktop(&ectx)) acquire_frames(NULL, &ectx, NULL);
-    }
+    /* Submit the desktop request before querying the window manager.
+     * Enumeration can overlap the wait for the first composition. */
+    ectx.deadline = win_now_ms(win) + 36;
+    if (snap) prime_desktop(&ectx, work);
+    if (ectx.count) acquire_frames(&ectx);
     BOOL complete = EnumDisplayMonitors(NULL, NULL, enum_monitor_proc, (LPARAM)&ectx);
+    for (int i = 0; i < ectx.read_count; ++i) {
+        join_grab(&ectx.reads[i]);
+        if (ectx.reads[i].bitmap) DeleteObject(ectx.reads[i].bitmap);
+    }
     if (locked) {
         for (int i = 0; i < ectx.count; ++i) {
             if (ectx.windows[i]) DestroyWindow(ectx.windows[i]);
@@ -1292,6 +1485,30 @@ static void native_controls(HWND parent, RECT clip) {
     }
 }
 
+/* Use the same native hit chain before and after freezing the desktop.
+ * Only the final query may schedule UI Automation or notify the core. */
+static RECT native_target(win_context_t *win, RECT m, POINT pt) {
+    pending.monitor = m;
+    pending.request.point = pt;
+    pending.native.count = 0;
+    add_snap(&pending.native, m);
+    for (int i = 0; i < win->snap_count; i++) {
+        RECT r;
+        if (!PtInRect(&win->snap_windows[i], pt) || !IntersectRect(&r, &m, &win->snap_windows[i])) continue;
+        add_snap(&pending.native, r);
+        if (win->snap_mode != 1) native_controls(win->snap_handles[i], r);
+        return r;
+    }
+    return (RECT){0};
+}
+
+/* The window under the cursor opens the interactive selection at its bounds. */
+static snip_rect_t first_snap(win_context_t *win, RECT m, POINT pt) {
+    RECT r = native_target(win, m, pt);
+    if (r.right - r.left < 4 || r.bottom - r.top < 4) return (snip_rect_t){0};
+    return (snip_rect_t){r.left, r.top, r.right, r.bottom};
+}
+
 void win_snap_query_async(void *ctx,
                           int32_t display_index,
                           snip_point_t point,
@@ -1303,13 +1520,9 @@ void win_snap_query_async(void *ctx,
     POINT pt = {m.left + point.x, m.top + point.y};
     snap_request_t *q = &pending.request;
     bool moved = q->point.x != pt.x || q->point.y != pt.y;
-    q->point = pt;
-    pending.monitor = m;
     pending.display = display_index;
     pending.callback = callback;
     pending.user = user_data;
-    pending.native.count = 0;
-    add_snap(&pending.native, m);
     HWND target = NULL;
     for (int i = 0; i < win->snap_count; i++) {
         RECT r;

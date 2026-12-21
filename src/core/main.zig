@@ -403,6 +403,13 @@ pub export fn snip_core_direct_capture() callconv(.c) bool {
     return state.session.suppress_first_frame;
 }
 
+// Commands that open an editor at a fixed rectangle skip pointer snapping.
+pub export fn snip_core_requested_selection(box: *types.Rect) callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    box.* = state.session.requested_selection orelse return false;
+    return true;
+}
+
 pub export fn snip_core_capture_requires(bounds: types.Rect) callconv(.c) bool {
     const state = &(core_state orelse return false);
     return state.session.requires_display(bounds);

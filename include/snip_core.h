@@ -101,6 +101,7 @@ void snip_core_tick(double now_ms);
 void snip_core_show_tooltip(void);
 /* A caller such as quick save needs the desktop without a selection window. */
 bool snip_core_direct_capture(void);
+bool snip_core_requested_selection(snip_rect_t *box);
 /* During capture_begin, would dropping this physical display truncate the request? */
 bool snip_core_capture_requires(snip_rect_t bounds);
 /* 0 normal, 1 frozen picker, 2 live requested, 3 editor swatch sampler. */

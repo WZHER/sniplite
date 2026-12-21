@@ -16,11 +16,11 @@
 
 #define WM_TRAY_ICON (WM_APP + 10)
 #define WM_MANUAL_LAUNCH (WM_APP + 11)
-#define WM_CLIP_HISTORY (WM_APP + 12)
 #define TIMER_UPDATE 34
 #define TIMER_HOTKEY_RETRY 35
 #define TIMER_HOTKEY_FOCUS 36
 #define TIMER_PIN_ORDER 38
+#define TIMER_CLIP_POLL 39
 
 static win_context_t g_win_ctx;
 static NOTIFYICONDATAW g_tray;
@@ -628,15 +628,6 @@ static LRESULT CALLBACK daemon_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         win_update_finish(&g_win_ctx);
         return 0;
     }
-    if (msg == WM_CLIPBOARDUPDATE) {
-        // Never open the clipboard from this notification; defer it.
-        PostMessage(hwnd, WM_CLIP_HISTORY, 0, 0);
-        return 0;
-    }
-    if (msg == WM_CLIP_HISTORY) {
-        win_clip_record();
-        return 0;
-    }
     if (msg == WM_TIMER && wparam == TIMER_PIN_ORDER) {
         KillTimer(hwnd, TIMER_PIN_ORDER);
         win_pin_restore_order(&g_win_ctx);
@@ -649,6 +640,10 @@ static LRESULT CALLBACK daemon_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     }
     if (msg == WM_TIMER && wparam == TIMER_LAUNCH) {
         PostQuitMessage(0);
+        return 0;
+    }
+    if (msg == WM_TIMER && wparam == TIMER_CLIP_POLL) {
+        win_clip_record();
         return 0;
     }
     if (msg == WM_TIMER && wparam == TIMER_HOTKEY_RETRY) {
@@ -772,7 +767,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR cmdline, int show) 
     g_win_ctx.daemon_hwnd = CreateWindowExW(
         0, wc.lpszClassName, L"sniplite", 0,
         0, 0, 0, 0, HWND_MESSAGE, NULL, instance, NULL);
-    AddClipboardFormatListener(g_win_ctx.daemon_hwnd);
+    SetTimer(g_win_ctx.daemon_hwnd, TIMER_CLIP_POLL, 500, NULL);
 
     snip_platform_t plat;
     memset(&plat, 0, sizeof(plat));

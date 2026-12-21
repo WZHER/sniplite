@@ -1672,13 +1672,16 @@ bool win_pin_open(win_context_t *win, const wchar_t *path, SIZE *size) {
         if (e->text) {
             pin_bitmap_t img = {0};
             bool large = false;
-            bool ok = pin_text_card(&img, e->text_data, &large);
+            if (pin_text_card(&img, e->text_data, &large)) {
+                win_opaque(img.pixels, (size_t)img.w * img.h);
+                if (size) *size = (SIZE){ img.w, img.h };
+                return present_new_pin(win, 0, 0, img, true);
+            }
             if (large) {
                 win_label_t msg;
                 win_notice(win_label(msg, WL_TEXT_TOO_LONG_TO_PIN), 2200);
             }
-            if (size) *size = (SIZE){ img.w, img.h };
-            return ok;
+            return false;
         }
         if (size) *size = (SIZE){ e->image.w, e->image.h };
         return present_new_pin(win, 0, 0, e->image, true);

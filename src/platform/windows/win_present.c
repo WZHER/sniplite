@@ -229,7 +229,9 @@ bool win_scene_present(win_display_slot_t *slot) {
         if (!v) {
             if (FAILED(dev->vt->visual(dev, &s->layers[k]))) return false;
             v = s->layers[k];
-            if (FAILED(root->vt->add(root, v, prev != NULL, prev)) || FAILED(v->vt->interpolation(v, 0)) ||
+            /* Insert above the previous layer. With no predecessor, TRUE
+             * inserts at the bottom, even if higher layers already exist. */
+            if (FAILED(root->vt->add(root, v, TRUE, prev)) || FAILED(v->vt->interpolation(v, 0)) ||
                 FAILED(v->vt->border(v, 1)))
                 return false;
         }

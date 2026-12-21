@@ -269,5 +269,3 @@ sc_nudge	Move by one pixel	挪一个像素	移動一個像素	1 ピクセル移�
 k_arrows	Arrow keys, W A S D	方向键、W A S D	方向鍵、W A S D	矢印キー、W A S D	방향키, W A S D	Flèches, W A S D	Pfeiltasten, W A S D	Flechas, W A S D
 sc_nudge10	Move by ten pixels	挪十个像素	移動十個像素	10 ピクセル移動	10픽셀 이동	Déplacer de dix pixels	Um 10 Pixel verschieben	Mover diez píxeles
 k_shift_same	The same with Shift	同时按住 Shift	同時按住 Shift	Shift を押しながら	Shift를 누른 채	Les mêmes avec Shift	Dieselben mit Shift	Las mismas con Shift
-number_hint	Number (type a note, double-click to renumber)	序号（直接输入注释，双击改号）	序號（直接輸入註解，按兩下改號）	番号（入力で注釈、ダブルクリックで番号変更）	번호 (입력으로 주석 추가, 두 번 클릭해 번호 변경)	Numéro (saisir une note, double-clic pour renuméroter)	Nummer (Notiz eingeben, Doppelklick zum Ändern der Zahl)	Número (escribe una nota o haz doble clic para renumerar)
-text_hint	Text (Enter for a new line, drag a corner to resize)	文字（Enter 换行，拖动角点缩放）	文字（Enter 換行，拖曳角點縮放）	テキスト（Enter で改行、角をドラッグして拡大縮小）	텍스트 (Enter로 줄 바꿈, 모서리를 끌어 크기 조절)	Texte (Entrée pour une nouvelle ligne, tirer un coin pour redimensionner)	Text (Enter für Zeilenumbruch, an einer Ecke ziehen zum Skalieren)	Texto (Enter para una nueva línea, arrastra una esquina para ajustar el tamaño)

@@ -410,6 +410,13 @@ pub export fn snip_core_requested_selection(box: *types.Rect) callconv(.c) bool 
     return true;
 }
 
+// The global pin hotkey pins the next history image (newest first); a null
+// result falls back to the clipboard image.
+pub export fn snip_core_history_pin(px: *?[*]const u32, w: *i32, h: *i32) callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    return state.session.history_pin(px, w, h);
+}
+
 pub export fn snip_core_capture_requires(bounds: types.Rect) callconv(.c) bool {
     const state = &(core_state orelse return false);
     return state.session.requires_display(bounds);

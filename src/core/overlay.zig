@@ -2928,6 +2928,19 @@ pub const OverlaySession = struct {
         return save(ctx, "", format, img.pixels.ptr, img.width, img.height, img.width) or dest == .clipboard;
     }
 
+    // Hand out the next history image for pinning (borrowed, not owned).
+    // The global pin hotkey walks the same history as the toolbar button.
+    pub fn history_pin(self: *OverlaySession, px: *?[*]const u32, w: *i32, h: *i32) bool {
+        const hist = &self.history;
+        if (hist.cursor >= hist.count) return false;
+        const i = hist.count - 1 - hist.cursor;
+        hist.cursor += 1;
+        px.* = hist.pixels[i].?.ptr;
+        w.* = hist.width[i];
+        h.* = hist.height[i];
+        return true;
+    }
+
     // A finished screenshot joins the history; a fresh capture resets the
     // pin cursor to the newest image. Ownership of the pixels moves in.
     fn remember_history(self: *OverlaySession, img: capture_image.Image) void {

@@ -1606,7 +1606,17 @@ static bool read_pin_clipboard(win_context_t *win, pin_bitmap_t *image) {
 bool win_pin_open(win_context_t *win, const wchar_t *path, SIZE *size) {
     if (!win) return false;
     pin_bitmap_t image = {0};
-    if (!(path && *path ? read_pin_file(&image, path) : read_pin_clipboard(win, &image))) return false;
+    if (path && *path) {
+        if (!read_pin_file(&image, path)) return false;
+    } else {
+        const uint32_t *px = NULL;
+        int32_t w = 0, h = 0;
+        if (snip_core_history_pin(&px, &w, &h)) {
+            if (!pin_bitmap(&image, w, h)) return false;
+            for (int32_t y = 0; y < h; ++y)
+                memcpy(image.pixels + (size_t)y * w, px + (size_t)y * w, (size_t)w * sizeof(uint32_t));
+        } else if (!read_pin_clipboard(win, &image)) return false;
+    }
     win_opaque(image.pixels, (size_t)image.w * image.h);
     if (size) *size = (SIZE){ image.w, image.h };
     return present_new_pin(win, 0, 0, image, true);

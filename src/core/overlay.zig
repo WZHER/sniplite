@@ -55,6 +55,15 @@ const ResizeHandle = enum(u8) {
 // Only copy supplies pixels. Other actions report how the user finished.
 pub const CaptureSink = *const fn (ctx: ?*anyopaque, display: i32, box: Rect, bgra: ?[*]const u32, png: ?[*]const u8, len: usize, action: types.CaptureAction, scrolling: bool) callconv(.c) bool;
 
+// Finished screenshots pin in reverse order (newest first), up to ten.
+const History = struct {
+    pixels: [10]?[]u32 = @splat(null),
+    width: [10]i32 = @splat(0),
+    height: [10]i32 = @splat(0),
+    count: u32 = 0,
+    cursor: u32 = 0, // Pins already made from the history; the next pin takes count - 1 - cursor.
+};
+
 const CaptureReply = struct {
     sink: CaptureSink,
     ctx: ?*anyopaque,
@@ -111,6 +120,7 @@ pub const OverlaySession = struct {
     pin_offset: Point = .{},
     pin_before_drag: Point = .{},
     stitch_canvas: []u32 = &.{},
+    history: History = .{},
     suppress_first_frame: bool = false,
     requested_selection: ?Rect = null,
     capture_target: union(enum) { none, desktop, region: Rect } = .none,
@@ -237,6 +247,7 @@ pub const OverlaySession = struct {
         self.annotations.deinit(self.allocator);
         self.clear_families();
         self.release_surfaces();
+        for (self.history.pixels) |pixels| if (pixels) |held| self.allocator.free(held);
     }
 
     // A host may present the last frame until the new one is uploaded.
@@ -2898,7 +2909,7 @@ pub const OverlaySession = struct {
             return true;
         }
         const img = self.build_output_image() orelse return false;
-        defer self.allocator.free(img.pixels);
+        self.remember_history(img);
         if (hdr) |send| _ = send(ctx, null, 0, 3, null, 0, 0);
         switch (dest) {
             .clipboard => {
@@ -2917,29 +2928,64 @@ pub const OverlaySession = struct {
         return save(ctx, "", format, img.pixels.ptr, img.width, img.height, img.width) or dest == .clipboard;
     }
 
+    // A finished screenshot joins the history; a fresh capture resets the
+    // pin cursor to the newest image. Ownership of the pixels moves in.
+    fn remember_history(self: *OverlaySession, img: capture_image.Image) void {
+        const h = &self.history;
+        if (h.count == h.pixels.len) {
+            self.allocator.free(h.pixels[0].?);
+            var i: usize = 0;
+            while (i < h.pixels.len - 1) : (i += 1) {
+                h.pixels[i] = h.pixels[i + 1];
+                h.width[i] = h.width[i + 1];
+                h.height[i] = h.height[i + 1];
+            }
+            h.pixels[h.pixels.len - 1] = null;
+        }
+        h.pixels[h.count] = img.pixels;
+        h.width[h.count] = img.width;
+        h.height[h.count] = img.height;
+        h.count += 1;
+        h.cursor = 0;
+    }
+
     // Keep the original image and history until the pin accepts the result.
     fn finish_pin(self: *OverlaySession) void {
         const create = self.platform.pin_create orelse return;
         const session = self.stream.session;
         const sel = self.selection;
         const disp_idx = self.active_display;
-        const img = self.build_output_image() orelse return;
-        defer self.allocator.free(img.pixels);
         const replace = self.pin_edit and self.stitch_canvas.len == 0;
         const save = !replace and self.cfg.also_save_on_copy;
         const hdr = if (save and self.cfg.hdr_output) self.platform.hdr_output else null;
         const disp = &self.displays.displays[@intCast(disp_idx)];
+
+        // Pin the newest history image first; later pins walk back to the oldest.
+        const from_history = !replace and self.history.cursor < self.history.count;
+        var img: capture_image.Image = undefined;
+        if (from_history) {
+            const h = &self.history;
+            const i = h.count - 1 - h.cursor;
+            h.cursor += 1;
+            img = .{ .pixels = h.pixels[i].?, .width = h.width[i], .height = h.height[i] };
+        } else {
+            img = self.build_output_image() orelse return;
+            self.remember_history(img);
+        }
+        const frame: Rect = if (from_history)
+            .{ .left = sel.left, .top = sel.top, .right = sel.left + img.width, .bottom = sel.top + img.height }
+        else sel;
         const png = if (hdr != null and disp.hdr_rgba16f != null) self.encode_hdr(disp) catch {
             _ = hdr.?(self.platform.context, null, 0, 4, null, 0, 0);
             return;
         } else null;
         defer if (png) |bytes| self.allocator.free(bytes);
         const ctx = self.platform.context;
-        if (!create(ctx, disp_idx, sel, img.pixels.ptr, img.width, img.height, img.width)) return;
+        if (!create(ctx, disp_idx, frame, img.pixels.ptr, img.width, img.height, img.width)) return;
         if (!self.is_active() or session != self.stream.session) return;
         self.emit(.output, @backingInt(toolbar.ToolbarButtonId.action_pin));
         self.close_capture(.pin);
-        if (!save) return;
+        if (from_history or !save) return;
         if (png) |bytes| {
             _ = hdr.?(ctx, bytes.ptr, bytes.len, 0, null, img.width, img.height);
         } else {

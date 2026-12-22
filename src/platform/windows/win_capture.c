@@ -1516,10 +1516,14 @@ void win_snap_query_async(void *ctx,
                           void *user_data) {
     win_context_t *win = ctx;
     if (!win || !callback || display_index < 0 || display_index >= win->display_count) return;
+    pending.native.count = 0;
     RECT m = win->slots[display_index].monitor_rect;
     POINT pt = {m.left + point.x, m.top + point.y};
     snap_request_t *q = &pending.request;
     bool moved = q->point.x != pt.x || q->point.y != pt.y;
+    pending.monitor = m;
+    q->point = pt;
+    add_snap(&pending.native, m);
     pending.display = display_index;
     pending.callback = callback;
     pending.user = user_data;
